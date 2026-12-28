@@ -88,6 +88,7 @@
   let filteredPage = 1;
   let activeFilteredString = null;
   let filterFallbackMode = false;
+  let refreshStringTimer = null;
 
   // Author username cache (per project)
   let userCacheProjectId = "";
@@ -251,6 +252,10 @@
 
   function isFilterActive() {
     return filterOverflowOnly || filterTypeEnabled;
+  }
+
+  function isSectionFilterActive() {
+    return isFilterActive() && !filterFallbackMode;
   }
 
   /* ── Data & storage loading ────────────────────────────────── */
@@ -639,6 +644,9 @@
   }
 
   function findActiveKey() {
+    if (isSectionFilterActive() && activeFilteredString && activeFilteredString.key) {
+      return activeFilteredString.key;
+    }
     const row = findActiveRow();
     if (!row) return null;
     const italic = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
@@ -649,6 +657,16 @@
   }
 
   function getActiveRowTranslation() {
+    if (isSectionFilterActive() && activeFilteredString) {
+      const sorted = sortTranslationsForDisplay(activeFilteredString.translations);
+      if (sorted.length > 0 && sorted[0].text != null) {
+        return {
+          text: sorted[0].text,
+          author: getCachedAuthorName(sorted[0].author_id, sorted[0].author),
+        };
+      }
+      return null;
+    }
     const row = findActiveRow();
     if (!row) return null;
     const cols = row.querySelectorAll(":scope > .col");
@@ -913,7 +931,7 @@
               const secId = sec && sec.id;
               const list = sec && Array.isArray(sec.strings) ? sec.strings : [];
               for (const s of list) {
-                all.push({ ...s, section_id: secId });
+                all.push({ ...s, section_id: secId, _drSectionId: secId });
               }
             }
           }
@@ -930,7 +948,9 @@
               );
               if (!resp.ok) throw new Error(`HTTP ${resp.status} for section ${secId}`);
               const list = await resp.json();
-              return Array.isArray(list) ? list.map((s) => ({ ...s, section_id: secId })) : [];
+              return Array.isArray(list)
+                ? list.map((s) => ({ ...s, section_id: secId, _drSectionId: secId }))
+                : [];
             })
           );
           for (const part of parts) all = all.concat(part);
@@ -962,10 +982,10 @@
   }
 
   function findListContainer() {
-    const firstRow = document.querySelector('div[id^="str"]');
-    if (firstRow && firstRow.parentElement) return firstRow.parentElement;
     const existingList = document.getElementById("dr-section-filter-list");
     if (existingList && existingList.parentElement) return existingList.parentElement;
+    const firstRow = document.querySelector('div[id^="str"]');
+    if (firstRow && firstRow.parentElement) return firstRow.parentElement;
     return null;
   }
 
@@ -977,6 +997,19 @@
     return null;
   }
 
+  function hideDtOriginalRowsAndPagination(container) {
+    const target = container || findListContainer();
+    if (target) {
+      for (const child of Array.from(target.children)) {
+        if (child.id === "dr-section-filter-list") continue;
+        toggleClassIfChanged(child, "dr-row-hidden", true);
+      }
+    }
+    const dtUl = findDtPagination();
+    if (dtUl) toggleClassIfChanged(dtUl, "dr-row-hidden", true);
+    return dtUl;
+  }
+
   function restoreDtListAndPagination() {
     const listEl = document.getElementById("dr-section-filter-list");
     if (listEl) listEl.remove();
@@ -984,12 +1017,91 @@
     const pgEl = document.getElementById("dr-section-pagination");
     if (pgEl) pgEl.remove();
 
-    for (const row of document.querySelectorAll('div[id^="str"].dr-row-hidden')) {
-      row.classList.remove("dr-row-hidden");
+    for (const el of document.querySelectorAll(".dr-row-hidden")) {
+      el.classList.remove("dr-row-hidden");
     }
+  }
 
-    const dtUl = findDtPagination();
-    if (dtUl) dtUl.classList.remove("dr-row-hidden");
+  function selectFilteredString(s, listEl) {
+    if (!s) return;
+    activeFilteredString = s;
+    const list = listEl || document.getElementById("dr-section-filter-list");
+    if (list) {
+      const targetId = String(s.id);
+      for (const r of list.querySelectorAll(".dr-filtered-row")) {
+        const isTarget = r.dataset.drStringId === targetId;
+        toggleClassIfChanged(r, "dr-sf-active", isTarget);
+        const bg = isTarget ? "rgb(240, 240, 240)" : "white";
+        if (r.style.backgroundColor !== bg) r.style.backgroundColor = bg;
+      }
+    }
+    previewMode = "translation";
+    selectedVariantIndex = -1;
+    selectedVariantText = "";
+    const targetHash = "#" + String(s.id);
+    if (window.location.hash !== targetHash) {
+      window.location.hash = String(s.id);
+    }
+    debouncedRender(60);
+  }
+
+  function scheduleActiveStringRefresh(targetString) {
+    if (!targetString || !isSectionFilterActive()) return;
+    const captured = targetString;
+    clearTimeout(refreshStringTimer);
+    refreshStringTimer = setTimeout(() => {
+      refreshSingleFilteredString(captured);
+    }, 700);
+  }
+
+  async function refreshSingleFilteredString(targetString) {
+    if (!isSectionFilterActive() || !targetString) return;
+    const route = parseEditorRoute();
+    const secId = targetString._drSectionId ?? targetString.section_id;
+    if (!route || secId == null || secId === "" || targetString.id == null) return;
+    try {
+      const url = `/api/projects/${route.projectId}/sections/${secId}/strings/${targetString.id}?fetch_translations=true&fetch_votes=true`;
+      const resp = await fetch(url);
+      if (!resp.ok) return;
+      const updated = await resp.json();
+      if (!updated || typeof updated !== "object") return;
+      const newTranslations = Array.isArray(updated.translations) ? updated.translations : [];
+
+      if (Array.isArray(sectionStringsCache)) {
+        const cached = sectionStringsCache.find((item) => String(item.id) === String(targetString.id));
+        if (cached) {
+          cached.translations = newTranslations;
+          if (updated.updated_at !== undefined) cached.updated_at = updated.updated_at;
+          if (Array.isArray(updated.comments)) cached.comments = updated.comments;
+        }
+      }
+
+      targetString.translations = newTranslations;
+      if (updated.updated_at !== undefined) targetString.updated_at = updated.updated_at;
+      if (Array.isArray(updated.comments)) targetString.comments = updated.comments;
+
+      const entry = filteredStrings.find((it) => it && it.s && String(it.s.id) === String(targetString.id));
+      if (entry) {
+        const key = entry.s.key || "";
+        const nextChecks = new Map();
+        for (const tr of newTranslations) {
+          nextChecks.set(tr, checkOverflowForText(key, tr.text || ""));
+        }
+        entry.trChecks = nextChecks;
+      }
+
+      if (!isSectionFilterActive()) return;
+
+      const listEl = document.getElementById("dr-section-filter-list");
+      const scrollContainer = listEl && listEl.parentElement;
+      const savedScrollTop = scrollContainer ? scrollContainer.scrollTop : 0;
+      renderSectionFilterUI(false);
+      if (scrollContainer) scrollContainer.scrollTop = savedScrollTop;
+
+      debouncedRender(60);
+    } catch (err) {
+      console.warn("[DRPreview] refreshSingleFilteredString failed:", err);
+    }
   }
 
   function getPageSize() {
@@ -1148,14 +1260,8 @@
     const container = findListContainer();
     if (!container) return;
 
-    // Hide DT's original rows
-    for (const row of container.querySelectorAll(':scope > div[id^="str"]')) {
-      toggleClassIfChanged(row, "dr-row-hidden", true);
-    }
-
-    // Hide DT's original pagination
-    const dtUl = findDtPagination();
-    if (dtUl) toggleClassIfChanged(dtUl, "dr-row-hidden", true);
+    // Hide all DT's original rows/children and pagination
+    const dtUl = hideDtOriginalRowsAndPagination(container);
 
     let listEl = document.getElementById("dr-section-filter-list");
     if (!listEl || listEl.parentElement !== container) {
@@ -1191,14 +1297,22 @@
       const start = (filteredPage - 1) * pageSize;
       const slice = filteredStrings.slice(start, start + pageSize);
       const activeId = activeFilteredString ? String(activeFilteredString.id) : "";
+      const activeOnPage = activeId && slice.some((item) => String(item.s.id) === activeId);
+      let autoSelectFirst = false;
+      if (!activeOnPage && slice.length > 0) {
+        activeFilteredString = slice[0].s;
+        autoSelectFirst = true;
+      }
+      const effectiveActiveId = activeFilteredString ? String(activeFilteredString.id) : "";
 
       for (const item of slice) {
         const s = item.s;
-        const isSelected = String(s.id) === activeId;
+        const isSelected = String(s.id) === effectiveActiveId;
         const row = document.createElement("div");
         row.className =
           "border d-flex justify-content-between container-fluid dr-filtered-row" +
           (isSelected ? " dr-sf-active" : "");
+        row.dataset.drStringId = String(s.id);
         row.style.margin = "0px";
         row.style.padding = "0px";
         row.style.backgroundColor = isSelected ? "rgb(240, 240, 240)" : "white";
@@ -1373,20 +1487,13 @@
         row.appendChild(hr);
 
         row.addEventListener("click", () => {
-          activeFilteredString = s;
-          for (const r of listEl.querySelectorAll(".dr-filtered-row")) {
-            r.classList.remove("dr-sf-active");
-            r.style.backgroundColor = "white";
-          }
-          row.classList.add("dr-sf-active");
-          row.style.backgroundColor = "rgb(240, 240, 240)";
-          previewMode = "translation";
-          selectedVariantIndex = -1;
-          selectedVariantText = "";
-          window.location.hash = String(s.id);
-          debouncedRender(60);
+          selectFilteredString(s, listEl);
         });
         listEl.appendChild(row);
+      }
+
+      if (autoSelectFirst && activeFilteredString) {
+        selectFilteredString(activeFilteredString, listEl);
       }
 
       scheduleMissingAuthorFetches(slice);
@@ -1768,11 +1875,13 @@
     if (!enData || !fontsData) return;
 
     // When section-wide filter is active and NOT in fallback mode, keep DT rows hidden & badges only on our list
-    if (isFilterActive() && !filterFallbackMode) {
+    if (isSectionFilterActive()) {
       const listEl = document.getElementById("dr-section-filter-list");
       const pgEl = document.getElementById("dr-section-pagination");
       if (!listEl || !pgEl) {
         renderSectionFilterUI(!!sectionLoadingPromise && !sectionStringsCache);
+      } else {
+        hideDtOriginalRowsAndPagination(listEl.parentElement);
       }
       syncFilterDropdown();
       return;
@@ -2661,6 +2770,7 @@
     if (location.pathname !== lastPathname) {
       lastPathname = location.pathname;
       lastUrl = location.href;
+      clearTimeout(refreshStringTimer);
       filterOverflowOnly = false;
       filterTypeEnabled = false;
       filterCtxType = "dw";
@@ -2799,6 +2909,9 @@
         hideDtSiblingsForSettings();
         return;
       }
+      if (isSectionFilterActive()) {
+        hideDtOriginalRowsAndPagination();
+      }
       debouncedRender(200);
     });
     mo.observe(document.body, {
@@ -2811,6 +2924,17 @@
       "click",
       (e) => {
         if (matchesSelector(e.target, CLICK_IGNORE_SELECTOR)) return;
+        if (isSectionFilterActive() && activeFilteredString) {
+          const btn = e.target && e.target.closest ? e.target.closest("button") : null;
+          if (btn && !isSelfNode(btn) && btn.closest(".col-md-4")) {
+            const text = (btn.textContent || "").trim();
+            const isAdd = text.includes("Добавить перевод") || btn.classList.contains("btn-outline-success");
+            const isVote = !!btn.closest("div.border.rounded.container") && !btn.hasAttribute("data-dr-preview-btn");
+            if (isAdd || isVote) {
+              scheduleActiveStringRefresh(activeFilteredString);
+            }
+          }
+        }
         debouncedRender(80);
       },
       true
