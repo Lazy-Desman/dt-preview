@@ -97,6 +97,11 @@
   const userFetchInFlight = new Map(); // String(userId) -> Promise<string|null>
   let projectMembersPromise = null;
 
+  // Per-project guard cache (only activate for projects whose handle contains "deltaruna")
+  const deltaruneProjectCache = new Map(); // projectId -> Promise<boolean>
+  let activeProjectAllowed = false;
+  let activeProjectIdChecked = "";
+
   // In-page settings view state
   let settingsPageOpen = false;
   let settingsPageEl = null;
@@ -880,6 +885,43 @@
 
   /* ── Section API Loading & Section-Wide Filtering ──────────── */
 
+  function parseProjectId() {
+    const m = location.pathname.match(/\/projects\/([^/?#]+)/);
+    return m ? decodeURIComponent(m[1]) : null;
+  }
+
+  function isCurrentProjectAllowed() {
+    const pid = parseProjectId();
+    return !!pid && activeProjectAllowed && activeProjectIdChecked === pid;
+  }
+
+  function isDeltaruneProject(projectId) {
+    if (!projectId) return Promise.resolve(false);
+    const pid = String(projectId);
+    if (deltaruneProjectCache.has(pid)) {
+      return deltaruneProjectCache.get(pid);
+    }
+    if (/deltaruna/i.test(pid)) {
+      const p = Promise.resolve(true);
+      deltaruneProjectCache.set(pid, p);
+      return p;
+    }
+    const p = (async () => {
+      try {
+        const resp = await fetch(`/api/projects/${encodeURIComponent(pid)}`);
+        if (!resp.ok) return false;
+        const data = await resp.json();
+        const handle = String((data && (data.handle || (data.project && data.project.handle))) || "");
+        return /deltaruna/i.test(handle);
+      } catch (err) {
+        console.warn("[DRPreview] isDeltaruneProject check failed:", err);
+        return false;
+      }
+    })();
+    deltaruneProjectCache.set(pid, p);
+    return p;
+  }
+
   function parseEditorRoute() {
     const m = location.pathname.match(/\/projects\/([^/]+)\/editor\/([^/?#]+)/);
     if (!m) return null;
@@ -1655,7 +1697,7 @@
   }
 
   async function applySectionFilter(resetPage) {
-    if (!enData || !fontsData) return;
+    if (!enData || !fontsData || !isCurrentProjectAllowed()) return;
 
     syncFilterButtonState();
 
@@ -1774,6 +1816,7 @@
   }
 
   function syncFilterDropdown() {
+    if (!isCurrentProjectAllowed()) return;
     syncFilterButtonState();
     const dd = findFilterDropdown();
     if (!dd) return;
@@ -1903,7 +1946,7 @@
   }
 
   function checkAllRowsOnPage() {
-    if (!enData || !fontsData) return;
+    if (!enData || !fontsData || !isCurrentProjectAllowed()) return;
 
     // When section-wide filter is active and NOT in fallback mode, keep DT rows hidden & badges only on our list
     if (isSectionFilterActive()) {
@@ -2054,6 +2097,7 @@
   }
 
   function syncSettingsButton() {
+    if (!isCurrentProjectAllowed()) return;
     const dtBtn = findDtSettingsButton();
     if (!dtBtn) return;
 
@@ -2810,26 +2854,57 @@
     selectedVariantText = "";
   }
 
+  function cleanupAllExtensionUI() {
+    clearTimeout(refreshStringTimer);
+    filterOverflowOnly = false;
+    filterTypeEnabled = false;
+    filterCtxType = "dw";
+    filteredStrings = [];
+    filteredPage = 1;
+    filteredPageWindow = 1;
+    activeFilteredString = null;
+    filterFallbackMode = false;
+    sectionCacheKey = "";
+    sectionStringsCache = null;
+
+    if (settingsPageOpen) {
+      closeSettingsPage();
+    } else {
+      restoreSettingsHeaderTitle();
+      restoreDtSiblingsAfterSettings();
+    }
+    restoreDtListAndPagination();
+    removeExisting();
+
+    for (const btn of document.querySelectorAll("[data-dr-filter-btn-active]")) {
+      btn.classList.remove("btn-primary");
+      btn.classList.add("btn-outline-primary");
+      btn.removeAttribute("data-dr-filter-btn-active");
+    }
+
+    for (const el of document.querySelectorAll(
+      "#dr-preview-root, #dr-settings-page, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn], [data-dr-overflow-badge], #dr-section-filter-list, #dr-section-pagination, [data-dr-settings-heading]"
+    )) {
+      el.remove();
+    }
+
+    for (const el of document.querySelectorAll(".dr-dt-hidden-for-settings")) {
+      el.classList.remove("dr-dt-hidden-for-settings");
+    }
+    for (const el of document.querySelectorAll(".dr-row-hidden")) {
+      el.classList.remove("dr-row-hidden");
+    }
+
+    resetRowState();
+  }
+
   function checkNavigation() {
     if (location.pathname !== lastPathname) {
       lastPathname = location.pathname;
       lastUrl = location.href;
-      clearTimeout(refreshStringTimer);
-      filterOverflowOnly = false;
-      filterTypeEnabled = false;
-      filterCtxType = "dw";
-      filteredStrings = [];
-      filteredPage = 1;
-      filteredPageWindow = 1;
-      activeFilteredString = null;
-      filterFallbackMode = false;
-      sectionCacheKey = "";
-      sectionStringsCache = null;
-      syncFilterButtonState();
-      restoreDtListAndPagination();
-      if (settingsPageOpen) closeSettingsPage();
-      resetRowState();
-      removeExisting();
+      activeProjectAllowed = false;
+      activeProjectIdChecked = "";
+      cleanupAllExtensionUI();
     } else if (location.href !== lastUrl) {
       lastUrl = location.href;
     }
@@ -2839,6 +2914,24 @@
     if (!fontsData || !enData) return;
     const seq = ++renderSeq;
     checkNavigation();
+
+    const pid = parseProjectId();
+    if (!pid) {
+      activeProjectIdChecked = "";
+      activeProjectAllowed = false;
+      cleanupAllExtensionUI();
+      return;
+    }
+
+    const allowed = await isDeltaruneProject(pid);
+    if (seq !== renderSeq || parseProjectId() !== pid) return;
+    activeProjectIdChecked = pid;
+    activeProjectAllowed = allowed;
+    if (!allowed) {
+      cleanupAllExtensionUI();
+      return;
+    }
+
     syncSettingsButton();
     if (settingsPageOpen) {
       applySettingsHeaderTitle();
@@ -2846,7 +2939,7 @@
       return;
     }
     await ensureVectorFont();
-    if (seq !== renderSeq) return;
+    if (seq !== renderSeq || !isCurrentProjectAllowed()) return;
     checkAllRowsOnPage();
 
     const panel = findEditorPanel();
@@ -2949,17 +3042,24 @@
     if (mo) mo.disconnect();
     mo = new MutationObserver((mutations) => {
       if (mutations.every(isSelfMutation)) return;
-      syncFilterDropdown();
-      syncSettingsButton();
-      if (settingsPageOpen) {
-        applySettingsHeaderTitle();
-        hideDtSiblingsForSettings();
-        return;
+      const pathnameChanged = location.pathname !== lastPathname;
+      if (pathnameChanged || isCurrentProjectAllowed()) {
+        if (!pathnameChanged) {
+          syncFilterDropdown();
+          syncSettingsButton();
+          if (settingsPageOpen) {
+            applySettingsHeaderTitle();
+            hideDtSiblingsForSettings();
+            return;
+          }
+          if (isSectionFilterActive()) {
+            hideDtOriginalRowsAndPagination();
+          }
+        }
+        debouncedRender(pathnameChanged ? 100 : 200);
+      } else if (!parseProjectId() && document.querySelector(SELF_SELECTOR)) {
+        cleanupAllExtensionUI();
       }
-      if (isSectionFilterActive()) {
-        hideDtOriginalRowsAndPagination();
-      }
-      debouncedRender(200);
     });
     mo.observe(document.body, {
       childList: true,
@@ -2971,6 +3071,8 @@
       "click",
       (e) => {
         if (matchesSelector(e.target, CLICK_IGNORE_SELECTOR)) return;
+        const pathnameChanged = location.pathname !== lastPathname;
+        if (!pathnameChanged && !isCurrentProjectAllowed()) return;
         if (isSectionFilterActive() && activeFilteredString) {
           const btn = e.target && e.target.closest ? e.target.closest("button") : null;
           if (btn && !isSelfNode(btn) && btn.closest(".col-md-4")) {
@@ -3032,10 +3134,13 @@
       measureCtxCache.clear();
       checkCache.clear();
       syncSettingsPageFields();
-      ensureVectorFont().then(() => {
-        if (isFilterActive()) applySectionFilter(false);
-        debouncedRender(100);
-      });
+      if (isCurrentProjectAllowed()) {
+        ensureVectorFont().then(() => {
+          if (!isCurrentProjectAllowed()) return;
+          if (isFilterActive()) applySectionFilter(false);
+          debouncedRender(100);
+        });
+      }
     }
   });
 
@@ -3049,9 +3154,6 @@
         bitmapFonts = engine.loadBitmapFonts(fontsData);
         await bitmapFonts.ready;
       }
-      await ensureVectorFont();
-      syncSettingsButton();
-      attachListeners();
       setupObserver();
       debouncedRender(300);
     } catch (e) {
