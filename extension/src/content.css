@@ -86,6 +86,35 @@
   background: #2f2f40;
 }
 
+#dr-preview-root .dr-filter-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #2b2b3a;
+}
+
+#dr-preview-root .dr-filter-nav-btn {
+  font-size: 12px;
+  padding: 4px 10px;
+  min-height: 30px;
+  white-space: nowrap;
+}
+
+#dr-preview-root .dr-filter-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#dr-preview-root .dr-filter-nav-counter {
+  font-size: 12px;
+  color: #a0a0b8;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
 /* Variant "Предпросмотр" button — matches Bootstrap 5.3 .btn sizing */
 .dr-variant-preview-btn {
   display: inline-flex;
@@ -359,10 +388,15 @@
 #dr-section-pagination {
   display: inline-flex;
   align-items: center;
+  margin: 0;
 }
 
 #dr-section-pagination ul.pagination {
   margin: 0;
+}
+
+#dr-section-pagination .page-item {
+  flex-shrink: 0;
 }
 
 .dr-filter-clear-abbr {
@@ -492,6 +526,16 @@
     padding: 4px 8px;
   }
 
+  #dr-preview-root .dr-filter-nav-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 13px;
+  }
+
+  #dr-preview-root .dr-filter-nav-counter {
+    font-size: 13px;
+  }
+
   /* Variant "Предпросмотр" button */
   .dr-variant-preview-btn {
     margin-left: 4px;
@@ -522,16 +566,24 @@
     font-size: 14px;
   }
 
-  /* Pagination */
+  /* Pagination — keep horizontal like DT's native ul.pagination */
   #dr-section-pagination {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
     max-width: 100%;
+    margin: 0;
+    -webkit-overflow-scrolling: touch;
   }
 
   #dr-section-pagination .pagination {
-    flex-wrap: wrap;
-    row-gap: 4px;
+    display: flex;
+    flex-wrap: nowrap;
+    margin: 0;
+  }
+
+  #dr-section-pagination .page-item {
+    flex-shrink: 0;
   }
 
   /* Filtered list rows */

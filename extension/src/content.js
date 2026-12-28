@@ -1131,6 +1131,14 @@
     if (existingList && existingList.parentElement) return existingList.parentElement;
     const firstRow = document.querySelector('div[id^="str"]');
     if (firstRow && firstRow.parentElement) return firstRow.parentElement;
+    const mobileCols = document.querySelectorAll(".border-bottom.col");
+    for (const col of mobileCols) {
+      if (col.closest("#dr-settings-page, #dr-preview-root")) continue;
+      if (col.classList.contains("col-md-4") || col.querySelector("textarea.form-control")) continue;
+      if (col.querySelector('div[id^="str"], .border.d-flex.justify-content-between.container-fluid')) {
+        return col;
+      }
+    }
     return null;
   }
 
@@ -1188,6 +1196,56 @@
       window.location.hash = String(s.id);
     }
     debouncedRender(60);
+    updateFilterNavInWidget();
+  }
+
+  function stepFilteredString(delta) {
+    if (!isSectionFilterActive() || !filteredStrings.length) return;
+    const total = filteredStrings.length;
+    const activeId = activeFilteredString ? String(activeFilteredString.id) : "";
+    let idx = activeId
+      ? filteredStrings.findIndex((item) => item && item.s && String(item.s.id) === activeId)
+      : -1;
+    if (idx < 0) {
+      idx = delta > 0 ? 0 : total - 1;
+    } else {
+      idx = Math.max(0, Math.min(total - 1, idx + delta));
+    }
+    const target = filteredStrings[idx] && filteredStrings[idx].s;
+    if (!target) return;
+
+    const pageSize = getPageSize();
+    const targetPage = Math.floor(idx / pageSize) + 1;
+    if (targetPage !== filteredPage) {
+      filteredPage = targetPage;
+      filteredPageWindow = targetPage;
+    }
+
+    selectFilteredString(target);
+    if (document.getElementById("dr-section-filter-list")) {
+      renderSectionFilterUI(false);
+    }
+    updateFilterNavInWidget();
+  }
+
+  function updateFilterNavInWidget() {
+    if (!widgetRefs || !widgetRefs.filterNav) return;
+    const show = isSectionFilterActive() && filteredStrings.length > 0;
+    const nextDisplay = show ? "flex" : "none";
+    if (widgetRefs.filterNav.style.display !== nextDisplay) {
+      widgetRefs.filterNav.style.display = nextDisplay;
+    }
+    if (!show) return;
+
+    const total = filteredStrings.length;
+    const activeId = activeFilteredString ? String(activeFilteredString.id) : "";
+    const idx = activeId
+      ? filteredStrings.findIndex((item) => item && item.s && String(item.s.id) === activeId)
+      : -1;
+    const currentNum = idx >= 0 ? idx + 1 : 0;
+    setTextIfChanged(widgetRefs.filterNavCounter, `${currentNum} / ${total}`);
+    widgetRefs.prevFilteredBtn.disabled = idx === 0;
+    widgetRefs.nextFilteredBtn.disabled = idx >= total - 1;
   }
 
   function scheduleActiveStringRefresh(targetString) {
@@ -1645,6 +1703,7 @@
     }
 
     renderSectionPagination(dtUl, total, totalPages);
+    updateFilterNavInWidget();
   }
 
   function computeDtPageSquareStyle(pageNum, pageSize, isActive) {
@@ -1823,6 +1882,7 @@
       activeFilteredString = null;
       restoreDtListAndPagination();
       checkAllRowsOnPage();
+      updateFilterNavInWidget();
       return;
     }
 
@@ -1846,6 +1906,7 @@
       filterFallbackMode = true;
       restoreDtListAndPagination();
       checkAllRowsOnPage();
+      updateFilterNavInWidget();
       return;
     }
 
@@ -2845,6 +2906,40 @@
     bottomBar.appendChild(controls);
     root.appendChild(bottomBar);
 
+    const filterNav = document.createElement("div");
+    filterNav.className = "dr-filter-nav";
+    filterNav.style.display = "none";
+
+    const prevFilteredBtn = document.createElement("button");
+    prevFilteredBtn.type = "button";
+    prevFilteredBtn.className = "dr-btn dr-filter-nav-btn";
+    prevFilteredBtn.textContent = "‹ Пред";
+    prevFilteredBtn.title = "Предыдущая отфильтрованная строка";
+    prevFilteredBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      stepFilteredString(-1);
+    });
+
+    const filterNavCounter = document.createElement("span");
+    filterNavCounter.className = "dr-filter-nav-counter";
+
+    const nextFilteredBtn = document.createElement("button");
+    nextFilteredBtn.type = "button";
+    nextFilteredBtn.className = "dr-btn dr-filter-nav-btn";
+    nextFilteredBtn.textContent = "След ›";
+    nextFilteredBtn.title = "Следующая отфильтрованная строка";
+    nextFilteredBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      stepFilteredString(1);
+    });
+
+    filterNav.appendChild(prevFilteredBtn);
+    filterNav.appendChild(filterNavCounter);
+    filterNav.appendChild(nextFilteredBtn);
+    root.appendChild(filterNav);
+
     return {
       root,
       badge,
@@ -2854,6 +2949,10 @@
       collapseBtn,
       canvasWrap,
       canvas,
+      filterNav,
+      prevFilteredBtn,
+      filterNavCounter,
+      nextFilteredBtn,
     };
   }
 
@@ -2946,6 +3045,8 @@
       fontKey: fi.fontKey,
       settings: settings,
     });
+
+    updateFilterNavInWidget();
   }
 
   /* ── Main render (in-place update) ─────────────────────────── */
@@ -3176,7 +3277,13 @@
             return;
           }
           if (isSectionFilterActive()) {
-            hideDtOriginalRowsAndPagination();
+            const listEl = document.getElementById("dr-section-filter-list");
+            const container = findListContainer();
+            if (container && (!listEl || listEl.parentElement !== container)) {
+              renderSectionFilterUI(!!sectionLoadingPromise && !sectionStringsCache);
+            } else {
+              hideDtOriginalRowsAndPagination();
+            }
           }
         }
         debouncedRender(pathnameChanged ? 100 : 200);
