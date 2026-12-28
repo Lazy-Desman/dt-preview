@@ -36,11 +36,7 @@ const header = `// ==UserScript==
 // @description Предпросмотр строк DELTARUNE в редакторе desmantranslate.ddns.net
 // @match       https://desmantranslate.ddns.net/*
 // @run-at      document-idle
-// @grant       GM_getValue
-// @grant       GM_setValue
-// @grant       GM_xmlhttpRequest
-// @connect     cdn.jsdelivr.net
-// @connect     raw.githubusercontent.com
+// @grant       none
 // @updateURL   https://github.com/Lazy-Desman/dt-preview/releases/download/latest/dt-preview.user.js
 // @downloadURL https://github.com/Lazy-Desman/dt-preview/releases/download/latest/dt-preview.user.js
 // ==/UserScript==
@@ -70,30 +66,21 @@ const bundle = `${header}
     document.addEventListener("DOMContentLoaded", injectStyles, { once: true });
   }
 
-  // Browser / Chrome WebExtension API compatibility shim for Userscripts.
-  if (!(globalThis.browser?.runtime?.getURL || globalThis.chrome?.runtime?.getURL)) {
+  // Always install CDN + localStorage shim on __DR_PREVIEW_EXT__ so Safari Userscripts
+  // (which already exposes browser.runtime.getURL for its own extension sandbox) uses our CDN.
+  {
     const CDN_BASE = "https://cdn.jsdelivr.net/gh/Lazy-Desman/dt-preview@main/extension/";
     const STORAGE_KEY = "dr_preview_us_storage";
     const changeListeners = new Set();
 
     function readStore() {
       let raw = null;
-      if (typeof GM_getValue === "function") {
-        try {
-          raw = GM_getValue(STORAGE_KEY, null);
-        } catch (_) {
-          raw = null;
-        }
-      }
-      if (raw == null) {
-        try {
-          raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
-        } catch (_) {
-          raw = null;
-        }
+      try {
+        raw = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+      } catch (_) {
+        raw = null;
       }
       if (!raw) return {};
-      if (typeof raw === "object") return { ...raw };
       try {
         const parsed = JSON.parse(String(raw));
         return parsed && typeof parsed === "object" ? parsed : {};
@@ -103,22 +90,10 @@ const bundle = `${header}
     }
 
     function writeStore(data) {
-      const serialized = JSON.stringify(data);
-      let saved = false;
-      if (typeof GM_setValue === "function") {
-        try {
-          GM_setValue(STORAGE_KEY, serialized);
-          saved = true;
-        } catch (_) {
-          saved = false;
-        }
-      }
-      if (!saved) {
-        try {
-          globalThis.localStorage?.setItem(STORAGE_KEY, serialized);
-        } catch (_) {
-          // Ignore storage quota / privacy mode errors.
-        }
+      try {
+        globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(data));
+      } catch (_) {
+        // Ignore storage quota / privacy mode errors.
       }
     }
 
@@ -188,7 +163,7 @@ const bundle = `${header}
       },
     };
 
-    globalThis.browser = shim;
+    globalThis.__DR_PREVIEW_EXT__ = shim;
   }
 
   /* ── Bundled: extension/src/engine.js ── */

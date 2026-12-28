@@ -2,7 +2,7 @@
 (function () {
   "use strict";
 
-  const ext = globalThis.browser || globalThis.chrome;
+  const ext = globalThis.__DR_PREVIEW_EXT__ || globalThis.browser || globalThis.chrome;
   if (!ext) return;
 
   const engine = globalThis.DRPreviewEngine;
@@ -90,6 +90,7 @@
   let activeFilteredString = null;
   let filterFallbackMode = false;
   let refreshStringTimer = null;
+  let mobileStringsRequestedKey = "";
 
   // Author username cache (per project)
   let userCacheProjectId = "";
@@ -257,12 +258,31 @@
 
   /* ── Data & storage loading ────────────────────────────────── */
 
+  async function fetchExtensionJson(relPath) {
+    const primaryUrl = ext.runtime.getURL(relPath);
+    try {
+      const resp = await fetch(primaryUrl);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${primaryUrl}`);
+      return await resp.json();
+    } catch (err) {
+      if (globalThis.__DR_PREVIEW_EXT__) {
+        const fallbackUrl =
+          "https://raw.githubusercontent.com/Lazy-Desman/dt-preview/main/extension/" +
+          String(relPath || "").replace(/^\/+/, "");
+        const resp = await fetch(fallbackUrl);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${fallbackUrl}`);
+        return await resp.json();
+      }
+      throw err;
+    }
+  }
+
   async function loadData() {
     try {
       const [f, e, s] = await Promise.all([
-        fetch(ext.runtime.getURL("data/fonts.json")).then((r) => r.json()),
-        fetch(ext.runtime.getURL("data/en.json")).then((r) => r.json()),
-        fetch(ext.runtime.getURL("data/subs.json")).then((r) => r.json()),
+        fetchExtensionJson("data/fonts.json"),
+        fetchExtensionJson("data/en.json"),
+        fetchExtensionJson("data/subs.json"),
       ]);
       fontsData = f;
       enData = e;
@@ -646,6 +666,79 @@
       return italic.textContent.trim();
     }
     return null;
+  }
+
+  function getActiveDtPageNumber() {
+    const ul = findDtPagination();
+    if (!ul) return 1;
+    const active = ul.querySelector(".page-item.active");
+    const num = active ? parseInt((active.textContent || "").trim(), 10) : 1;
+    return Number.isFinite(num) && num >= 1 ? num : 1;
+  }
+
+  function matchStringInList(list, taText, firstVariantText) {
+    if (!Array.isArray(list) || !list.length) return null;
+    const taTrim = taText.trim();
+    const varTrim = firstVariantText.trim();
+
+    if (taText) {
+      for (const s of list) {
+        if (s && s.text === taText) return s;
+      }
+    }
+    if (taTrim) {
+      for (const s of list) {
+        if (s && typeof s.text === "string" && s.text.trim() === taTrim) return s;
+      }
+    }
+    if (firstVariantText) {
+      for (const s of list) {
+        const trs = s && Array.isArray(s.translations) ? s.translations : null;
+        if (trs && trs.some((tr) => tr && tr.text === firstVariantText)) return s;
+      }
+    }
+    if (varTrim) {
+      for (const s of list) {
+        const trs = s && Array.isArray(s.translations) ? s.translations : null;
+        if (trs && trs.some((tr) => tr && typeof tr.text === "string" && tr.text.trim() === varTrim)) {
+          return s;
+        }
+      }
+    }
+    return null;
+  }
+
+  function resolveMobileActiveKey(panelCol, ta) {
+    const route = parseEditorRoute();
+    if (!sectionStringsCache) {
+      if (route && mobileStringsRequestedKey !== route.cacheKey) {
+        mobileStringsRequestedKey = route.cacheKey;
+        loadSectionStrings().then(() => {
+          debouncedRender(100);
+        });
+      }
+      return "";
+    }
+
+    const hashId = (location.hash || "").replace(/^#/, "").trim();
+    if (hashId) {
+      const byId = sectionStringsCache.find((s) => s && String(s.id) === hashId);
+      if (byId && byId.key) return byId.key;
+    }
+
+    const taText = ta && typeof ta.value === "string" ? ta.value : "";
+    const variants = panelCol ? findVariantCards(panelCol) : [];
+    const firstVariantText = variants.length > 0 && variants[0].text ? variants[0].text : "";
+
+    const pageNum = getActiveDtPageNumber();
+    const pageSize = getPageSize();
+    const start = (pageNum - 1) * pageSize;
+    const pageSlice = sectionStringsCache.slice(start, start + pageSize);
+
+    const matched =
+      matchStringInList(pageSlice, taText, firstVariantText) ||
+      matchStringInList(sectionStringsCache, taText, firstVariantText);
+    return matched && matched.key ? matched.key : "";
   }
 
   function getActiveRowTranslation() {
@@ -2866,6 +2959,7 @@
     filterFallbackMode = false;
     sectionCacheKey = "";
     sectionStringsCache = null;
+    mobileStringsRequestedKey = "";
 
     if (settingsPageOpen) {
       closeSettingsPage();
@@ -2950,17 +3044,21 @@
     if (!addBtn) return;
 
     const activeRow = findActiveRow();
+    const hasLeftRows = document.querySelectorAll('div[id^="str"]').length > 0;
     if (activeRow) {
       lastRowId = activeRow.id || "";
-    } else if (!activeFilteredString && lastRowId && !document.getElementById(lastRowId)) {
+    } else if (hasLeftRows && !activeFilteredString && lastRowId && !document.getElementById(lastRowId)) {
       resetRowState();
       removeExisting();
       return;
     }
 
-    const activeKey = findActiveKey() || (activeFilteredString && activeFilteredString.key) || "";
-    const key = activeKey || lastKey;
-    if (!key) {
+    let activeKey = findActiveKey() || (activeFilteredString && activeFilteredString.key) || "";
+    if (!activeKey && !hasLeftRows) {
+      activeKey = resolveMobileActiveKey(col, ta);
+    }
+    const key = activeKey || lastKey || "";
+    if (!key && hasLeftRows) {
       removeExisting();
       return;
     }

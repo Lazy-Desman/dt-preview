@@ -32,6 +32,9 @@ describe("userscript bundler", () => {
 
     assert.match(header, new RegExp(`// @version\\s+${manifest.version.replace(/\./g, "\\.")}\\b`));
     assert.match(header, /\/\/ @match\s+https:\/\/desmantranslate\.ddns\.net\/\*/);
+    assert.match(header, /\/\/ @grant\s+none\b/);
+    assert.ok(!/\/\/ @grant\s+GM_/.test(header), "should not request GM_* grants");
+    assert.ok(!/\/\/ @connect\b/.test(header), "should not declare @connect");
     assert.match(
       header,
       /\/\/ @updateURL\s+https:\/\/github\.com\/Lazy-Desman\/dt-preview\/releases\/download\/latest\/dt-preview\.user\.js/
@@ -46,7 +49,7 @@ describe("userscript bundler", () => {
     execFileSync(process.execPath, ["--check", outPath], { stdio: "pipe" });
   });
 
-  it("inlines CSS, DRPreviewEngine, jsDelivr CDN URL, and storage shim", () => {
+  it("inlines CSS, DRPreviewEngine, jsDelivr CDN URL, and __DR_PREVIEW_EXT__ localStorage shim", () => {
     assert.ok(content.includes("#dr-preview-root"), "expected inline CSS from content.css");
     assert.ok(content.includes("dr-preview-us-css"), "expected style element id");
     assert.ok(content.includes("DRPreviewEngine"), "expected bundled engine");
@@ -54,9 +57,19 @@ describe("userscript bundler", () => {
       content.includes("cdn.jsdelivr.net/gh/Lazy-Desman/dt-preview@main/extension/"),
       "expected jsDelivr CDN base URL"
     );
+    assert.ok(
+      content.includes("raw.githubusercontent.com/Lazy-Desman/dt-preview/main/extension/"),
+      "expected raw.githubusercontent.com fallback URL"
+    );
+    assert.ok(
+      content.includes("globalThis.__DR_PREVIEW_EXT__ = shim"),
+      "expected unconditional __DR_PREVIEW_EXT__ shim assignment"
+    );
     assert.ok(content.includes("dr_preview_us_storage"), "expected storage shim key");
-    assert.ok(content.includes("GM_getValue"), "expected GM_getValue usage");
-    assert.ok(content.includes("GM_setValue"), "expected GM_setValue usage");
+    assert.ok(content.includes("localStorage"), "expected localStorage backing");
+    assert.ok(!content.includes("GM_getValue"), "should not reference GM_getValue");
+    assert.ok(!content.includes("GM_setValue"), "should not reference GM_setValue");
+    assert.ok(!content.includes("GM_xmlhttpRequest"), "should not reference GM_xmlhttpRequest");
     assert.ok(content.includes("onChanged"), "expected storage.onChanged shim");
     assert.ok(content.includes("__DR_PREVIEW_LOADED__"), "expected double-load guard");
   });
