@@ -6,7 +6,7 @@
   margin: 8px 0;
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
   box-sizing: border-box;
-  z-index: 1000;
+  z-index: 1;
 }
 
 #dr-preview-root.dr-card {
