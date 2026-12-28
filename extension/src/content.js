@@ -36,19 +36,19 @@
     "M487.4 315.7l-42.6-24.6c4.3-23.2 4.3-47 0-70.2l42.6-24.6c4.9-2.8 7.1-8.6 5.5-14-11.1-35.6-30-67.8-54.7-94.6-3.8-4.1-10-5.1-14.8-2.3L380.8 110c-17.9-15.4-38.5-27.3-60.8-35.1V25.8c0-5.6-3.9-10.5-9.4-11.7-36.7-8.2-74.3-7.8-109.2 0-5.5 1.2-9.4 6.1-9.4 11.7V75c-22.2 7.9-42.8 19.8-60.8 35.1L88.7 85.5c-4.9-2.8-11-1.9-14.8 2.3-24.7 26.7-43.6 58.9-54.7 94.6-1.7 5.4.6 11.2 5.5 14L67.3 221c-4.3 23.2-4.3 47 0 70.2l-42.6 24.6c-4.9 2.8-7.1 8.6-5.5 14 11.1 35.6 30 67.8 54.7 94.6 3.8 4.1 10 5.1 14.8 2.3l42.6-24.6c17.9 15.4 38.5 27.3 60.8 35.1v49.2c0 5.6 3.9 10.5 9.4 11.7 36.7 8.2 74.3 7.8 109.2 0 5.5-1.2 9.4-6.1 9.4-11.7v-49.2c22.2-7.9 42.8-19.8 60.8-35.1l42.6 24.6c4.9 2.8 11 1.9 14.8-2.3 24.7-26.7 43.6-58.9 54.7-94.6 1.5-5.5-.7-11.3-5.6-14.1zM256 336c-44.1 0-80-35.9-80-80s35.9-80 80-80 80 35.9 80 80-35.9 80-80 80z";
 
   const SELF_SELECTOR =
-    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn], [data-dr-overflow-badge]";
+    "#dr-settings-page, [data-dr-settings-heading], #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn], [data-dr-overflow-badge]";
   const CLICK_IGNORE_SELECTOR =
-    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn]";
+    "#dr-settings-page, [data-dr-settings-heading], #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn]";
 
   let fontsData = null;
   let enData = null;
   let subsData = null;
   let bitmapFonts = null;
   let settings = {
-    fontMode: "ttf",
-    defaultFont: "ttf",
-    customFonts: [],
     ...engine.DEFAULT_SETTINGS,
+    fontMode: "ttf",
+    defaultFont: "auto",
+    customFonts: [],
   };
   let keyOverrides = {};
   let operatorFontLoaded = false;
@@ -86,6 +86,7 @@
   let sectionFilterSeq = 0;
   let filteredStrings = [];
   let filteredPage = 1;
+  let filteredPageWindow = 1;
   let activeFilteredString = null;
   let filterFallbackMode = false;
   let refreshStringTimer = null;
@@ -101,6 +102,9 @@
   let settingsPageEl = null;
   let settingsPageRefs = null;
   let settingsEscBound = false;
+  let ignoringDtCogClick = false;
+  let savedHeaderH3 = null;
+  let syntheticHeaderH3 = null;
 
   const measureCtxCache = new Map();
   const checkCache = new Map();
@@ -137,22 +141,10 @@
   }
 
   function getDefaultFontValue() {
-    const df = settings.defaultFont;
-    if (df === "ttf" || df === "operator" || df === "bitmap") return df;
-    if (typeof df === "string" && df.startsWith("custom:")) {
-      const id = df.slice(7);
-      if (settings.customFonts.some((f) => f.id === id)) return df;
-    }
-    if (settings.fontMode === "operator" || settings.fontMode === "bitmap") {
-      return settings.fontMode;
-    }
     return "ttf";
   }
 
-  function fontModeFromDefaultFont(df) {
-    if (df === "operator") return "operator";
-    if (df === "bitmap") return "bitmap";
-    if (typeof df === "string" && df.startsWith("custom:")) return "custom";
+  function fontModeFromDefaultFont() {
     return "ttf";
   }
 
@@ -311,13 +303,8 @@
       migrated = true;
     }
 
-    if (!nextSettings.defaultFont) {
-      nextSettings.defaultFont =
-        nextSettings.fontMode === "operator" || nextSettings.fontMode === "bitmap"
-          ? nextSettings.fontMode
-          : "ttf";
-    }
-    nextSettings.fontMode = fontModeFromDefaultFont(nextSettings.defaultFont);
+    nextSettings.defaultFont = "auto";
+    nextSettings.fontMode = "ttf";
 
     settings = nextSettings;
     keyOverrides =
@@ -1502,6 +1489,54 @@
     renderSectionPagination(dtUl, total, totalPages);
   }
 
+  function computeDtPageSquareStyle(pageNum, pageSize, isActive) {
+    const start = (pageNum - 1) * pageSize;
+    const slice = filteredStrings.slice(start, start + pageSize);
+    const stats = slice.reduce(
+      (acc, item) => {
+        const s = item && item.s ? item.s : {};
+        const trs = Array.isArray(s.translations) ? s.translations : [];
+        return {
+          str_am: acc.str_am + 1,
+          tr_am: acc.tr_am + (trs.length > 0 ? 1 : 0),
+          ap_am: acc.ap_am + (trs.find((tr) => tr && tr.status == 1) ? 1 : 0),
+          init_am: acc.init_am + (!trs.find((tr) => tr && tr.status != -1) ? 1 : 0),
+          unread_am: acc.unread_am + (s.read === false || s.unread_am > 0 ? 1 : 0),
+        };
+      },
+      { str_am: 0, tr_am: 0, ap_am: 0, init_am: 0, unread_am: 0 }
+    );
+
+    const noGradient = localStorage.getItem("noPageGradient") === "true";
+    const denom = Math.max(1, stats.str_am);
+    let background;
+    if (noGradient) {
+      background =
+        stats.tr_am < stats.str_am
+          ? "rgb(255, 109, 109)"
+          : stats.init_am > 0
+            ? "rgb(255, 245, 135)"
+            : stats.ap_am < stats.str_am
+              ? "rgb(83, 214, 69)"
+              : "rgb(0, 100, 5)";
+    } else {
+      const p1 = 100 - (stats.tr_am / denom) * 100;
+      const p2 = (stats.init_am / denom) * 100;
+      const p3 = ((stats.tr_am - stats.ap_am) / Math.max(1, stats.tr_am)) * 100;
+      background = `linear-gradient(rgb(255, 109, 109) 0% ${p1}%, rgb(255, 245, 135) ${p1}% ${p2}%, rgb(83, 214, 69) ${p2}% ${p3}%, rgb(0, 100, 5) ${p3}% 100%)`;
+    }
+
+    const padCh = Math.max(0.5, (4 - String(pageNum).length) / 2);
+    return {
+      background,
+      color: "rgb(0, 0, 0)",
+      opacity: isActive ? "1" : "0.35",
+      paddingLeft: `${padCh}ch`,
+      paddingRight: `${padCh}ch`,
+      borderColor: stats.unread_am > 0 ? "orange" : "",
+    };
+  }
+
   function renderSectionPagination(dtUl, total, totalPages) {
     const slot = dtUl && dtUl.parentElement;
     if (!slot) return;
@@ -1515,28 +1550,25 @@
     }
     wrap.innerHTML = "";
 
+    if (totalPages <= 1) return;
+
+    const pageSize = getPageSize();
     const ul = document.createElement("ul");
     ul.className = "pagination";
     ul.style.margin = "0px";
 
-    function addNavItem(symbol, srLabel, targetPage, disabled) {
+    function addNavItem(symbol, srLabel, onClick) {
       const li = document.createElement("li");
-      li.className = "page-item" + (disabled ? " disabled" : "");
-      const el = document.createElement(disabled ? "span" : "a");
+      li.className = "page-item";
+      const el = document.createElement("a");
       el.className = "page-link";
-      if (!disabled) {
-        el.setAttribute("role", "button");
-        el.setAttribute("tabindex", "0");
-        el.href = "#";
-        el.addEventListener("click", (e) => {
-          e.preventDefault();
-          if (targetPage === filteredPage) return;
-          filteredPage = targetPage;
-          renderSectionFilterUI(false);
-          const listEl = document.getElementById("dr-section-filter-list");
-          if (listEl && listEl.parentElement) listEl.parentElement.scrollTop = 0;
-        });
-      }
+      el.setAttribute("role", "button");
+      el.setAttribute("tabindex", "0");
+      el.href = "#";
+      el.addEventListener("click", (e) => {
+        e.preventDefault();
+        onClick();
+      });
       const aria = document.createElement("span");
       aria.setAttribute("aria-hidden", "true");
       aria.textContent = symbol;
@@ -1555,13 +1587,15 @@
       li.className = "page-item" + (isActive ? " active" : "");
       const el = document.createElement(isActive ? "span" : "a");
       el.className = "page-link";
-      const padCh = Math.max(0.5, (4 - String(p).length) / 2);
-      el.style.background = "rgb(83, 214, 69)";
-      el.style.color = "rgb(0, 0, 0)";
-      el.style.opacity = isActive ? "1" : "0.45";
-      el.style.paddingLeft = `${padCh}ch`;
-      el.style.paddingRight = `${padCh}ch`;
-      el.style.borderColor = isActive ? "#2e7d32" : "rgba(46, 125, 50, 0.35)";
+      const st = computeDtPageSquareStyle(p, pageSize, isActive);
+      el.style.background = st.background;
+      el.style.color = st.color;
+      el.style.opacity = st.opacity;
+      el.style.paddingLeft = st.paddingLeft;
+      el.style.paddingRight = st.paddingRight;
+      if (st.borderColor) {
+        el.style.borderColor = st.borderColor;
+      }
       const b = document.createElement("b");
       b.textContent = String(p);
       el.appendChild(b);
@@ -1572,6 +1606,7 @@
         el.addEventListener("click", (e) => {
           e.preventDefault();
           filteredPage = p;
+          filteredPageWindow = p;
           renderSectionFilterUI(false);
           const listEl = document.getElementById("dr-section-filter-list");
           if (listEl && listEl.parentElement) listEl.parentElement.scrollTop = 0;
@@ -1581,46 +1616,39 @@
       ul.appendChild(li);
     }
 
-    const effectivePages = Math.max(1, totalPages);
-    const windowSize = 9;
-    let start = Math.max(1, filteredPage - Math.floor(windowSize / 2));
-    let end = Math.min(effectivePages, start + windowSize - 1);
-    start = Math.max(1, end - windowSize + 1);
-
-    if (effectivePages > 1) {
-      addNavItem("‹", "Previous", filteredPage - 1, filteredPage <= 1);
-    }
-
-    if (start > 1) {
+    // Exact DT sliding window (y = 11): 1, ‹, window, ›, totalPages
+    const DT_WINDOW_THRESHOLD = 11;
+    if (totalPages > DT_WINDOW_THRESHOLD) {
+      filteredPageWindow = Math.max(1, Math.min(totalPages, filteredPageWindow || filteredPage));
       addNumberItem(1);
-      if (start > 2) {
-        const li = document.createElement("li");
-        li.className = "page-item disabled";
-        const span = document.createElement("span");
-        span.className = "page-link";
-        span.textContent = "…";
-        li.appendChild(span);
-        ul.appendChild(li);
+      let start = Math.max(2, filteredPageWindow - 3);
+      let end = Math.min(totalPages - 1, filteredPageWindow + 3);
+      if (end - start < 7) {
+        if (start - 1 < totalPages - end) {
+          end = start + 7;
+        } else {
+          start = end - 7;
+        }
       }
-    }
-    for (let p = start; p <= end; p++) {
-      addNumberItem(p);
-    }
-    if (end < effectivePages) {
-      if (end < effectivePages - 1) {
-        const li = document.createElement("li");
-        li.className = "page-item disabled";
-        const span = document.createElement("span");
-        span.className = "page-link";
-        span.textContent = "…";
-        li.appendChild(span);
-        ul.appendChild(li);
-      }
-      addNumberItem(effectivePages);
-    }
+      start = Math.max(2, start);
+      end = Math.min(totalPages - 1, end);
 
-    if (effectivePages > 1) {
-      addNavItem("›", "Next", filteredPage + 1, filteredPage >= effectivePages);
+      addNavItem("‹", "Previous", () => {
+        filteredPageWindow = Math.max(1, filteredPageWindow - 6);
+        renderSectionPagination(dtUl, total, totalPages);
+      });
+      for (let p = start; p <= end; p++) {
+        addNumberItem(p);
+      }
+      addNavItem("›", "Next", () => {
+        filteredPageWindow = Math.min(totalPages, filteredPageWindow + 6);
+        renderSectionPagination(dtUl, total, totalPages);
+      });
+      addNumberItem(totalPages);
+    } else {
+      for (let p = 1; p <= totalPages; p++) {
+        addNumberItem(p);
+      }
     }
 
     wrap.appendChild(ul);
@@ -1640,7 +1668,10 @@
       return;
     }
 
-    if (resetPage) filteredPage = 1;
+    if (resetPage) {
+      filteredPage = 1;
+      filteredPageWindow = 1;
+    }
     const seq = ++sectionFilterSeq;
 
     // Show loading banner if not yet cached
@@ -1958,6 +1989,70 @@
     return svg;
   }
 
+  function isDtNativeSettingsOpen() {
+    const dtBtn = findDtSettingsButton();
+    if (dtBtn && dtBtn.classList.contains("active")) return true;
+    const header = findHeaderBar();
+    const root = findMainAppRoot();
+    if (!header || !root) return false;
+    const hasEditorRow =
+      !!root.querySelector('div[style*="height: 80%"]') ||
+      !!findDtPagination();
+    if (hasEditorRow) return false;
+    let passedHeader = false;
+    for (const child of Array.from(root.children)) {
+      if (child === header) {
+        passedHeader = true;
+        continue;
+      }
+      if (!passedHeader) continue;
+      if (child.id === "dr-settings-page") continue;
+      if (child.querySelector && child.querySelector("form")) return true;
+    }
+    return false;
+  }
+
+  function applySettingsHeaderTitle() {
+    const header = findHeaderBar();
+    if (!header) return;
+    if (syntheticHeaderH3 && syntheticHeaderH3.isConnected) return;
+
+    let targetH3 = null;
+    for (const h of header.querySelectorAll("h3")) {
+      if (!h.hasAttribute("data-dr-settings-heading")) {
+        targetH3 = h;
+        break;
+      }
+    }
+    if (!targetH3) return;
+
+    savedHeaderH3 = targetH3;
+    toggleClassIfChanged(targetH3, "dr-dt-hidden-for-settings", true);
+
+    const h3 = document.createElement("h3");
+    h3.className = "pt-1";
+    h3.setAttribute("data-dr-settings-heading", "1");
+    h3.textContent = "Настройки предпросмотра";
+    if (targetH3.parentNode) {
+      targetH3.parentNode.insertBefore(h3, targetH3);
+    }
+    syntheticHeaderH3 = h3;
+  }
+
+  function restoreSettingsHeaderTitle() {
+    if (syntheticHeaderH3 && syntheticHeaderH3.isConnected) {
+      syntheticHeaderH3.remove();
+    }
+    syntheticHeaderH3 = null;
+    if (savedHeaderH3) {
+      savedHeaderH3.classList.remove("dr-dt-hidden-for-settings");
+      savedHeaderH3 = null;
+    }
+    for (const el of document.querySelectorAll("[data-dr-settings-heading]")) {
+      el.remove();
+    }
+  }
+
   function syncSettingsButton() {
     const dtBtn = findDtSettingsButton();
     if (!dtBtn) return;
@@ -1965,6 +2060,7 @@
     if (dtBtn.dataset.drCloseHooked !== "1") {
       dtBtn.dataset.drCloseHooked = "1";
       dtBtn.addEventListener("click", () => {
+        if (ignoringDtCogClick) return;
         if (settingsPageOpen) closeSettingsPage();
       });
     }
@@ -1986,6 +2082,18 @@
         e.stopPropagation();
         if (settingsPageOpen) {
           closeSettingsPage();
+        } else if (isDtNativeSettingsOpen()) {
+          const currentDtBtn = findDtSettingsButton();
+          if (currentDtBtn) {
+            ignoringDtCogClick = true;
+            currentDtBtn.click();
+            setTimeout(() => {
+              ignoringDtCogClick = false;
+              openSettingsPage();
+            }, 0);
+          } else {
+            openSettingsPage();
+          }
         } else {
           openSettingsPage();
         }
@@ -2017,24 +2125,6 @@
       const n = Object.keys(keyOverrides || {}).length;
       settingsPageRefs.overrideCount.textContent = `Сохранено настроек строк: ${n}`;
     }
-  }
-
-  function populateDefaultFontSelect(selectEl) {
-    if (!selectEl) return;
-    selectEl.innerHTML = "";
-    const opts = [
-      ["ttf", "Авто (шрифты DeltaruneRus)"],
-      ["operator", "8-bit Operator Plus"],
-      ...settings.customFonts.map((f) => [`custom:${f.id}`, `Свой: ${f.name}`]),
-      ["bitmap", "Растровые шрифты LineChecker"],
-    ];
-    for (const [v, l] of opts) {
-      const opt = document.createElement("option");
-      opt.value = v;
-      opt.textContent = l;
-      selectEl.appendChild(opt);
-    }
-    selectEl.value = getDefaultFontValue();
   }
 
   function renderSettingsCustomFontsList(listEl) {
@@ -2073,9 +2163,8 @@
 
     const ref = `custom:${id}`;
     const nextFonts = settings.customFonts.filter((f) => f.id !== id);
-    let nextDefault = settings.defaultFont;
-    if (nextDefault === ref) nextDefault = "ttf";
-    const nextMode = fontModeFromDefaultFont(nextDefault);
+    const nextDefault = "auto";
+    const nextMode = "ttf";
 
     const nextOverrides = { ...keyOverrides };
     let overridesChanged = false;
@@ -2123,7 +2212,6 @@
 
   function syncSettingsPageFields() {
     if (!settingsPageRefs) return;
-    populateDefaultFontSelect(settingsPageRefs.defaultFont);
     renderSettingsCustomFontsList(settingsPageRefs.fontsList);
     settingsPageRefs.wrapMode.value = settings.wrapMode || "px";
     settingsPageRefs.letterSpacing.value = settings.letterSpacing || 0;
@@ -2159,6 +2247,7 @@
     }
     settingsPageEl = null;
     settingsPageRefs = null;
+    restoreSettingsHeaderTitle();
     restoreDtSiblingsAfterSettings();
     syncSettingsButton();
   }
@@ -2168,55 +2257,10 @@
     page.id = "dr-settings-page";
     page.setAttribute("data-dr-settings-page", "1");
 
-    // Back button
-    const backRow = document.createElement("div");
-    backRow.className = "dr-sp-back-row";
-    const backBtn = document.createElement("button");
-    backBtn.type = "button";
-    backBtn.className = "dr-sp-back-btn";
-    backBtn.textContent = "← Вернуться в редактор";
-    backBtn.addEventListener("click", closeSettingsPage);
-    backRow.appendChild(backBtn);
-    page.appendChild(backRow);
-
-    // Heading
-    const heading = document.createElement("h2");
-    heading.className = "dr-sp-title";
-    heading.textContent = "Настройки предпросмотра";
-    page.appendChild(heading);
-
     const form = document.createElement("form");
     form.addEventListener("submit", (e) => e.preventDefault());
 
-    // Row 1: Шрифт по умолчанию
-    const defFontGroup = document.createElement("div");
-    defFontGroup.className = "row mb-3";
-    const defFontLbl = document.createElement("label");
-    defFontLbl.className = "form-label col-form-label col-sm-5";
-    defFontLbl.textContent = "Шрифт по умолчанию";
-    const defFontCol = document.createElement("div");
-    defFontCol.className = "col-sm-7";
-    const defaultFont = document.createElement("select");
-    defaultFont.className = "form-select";
-    defaultFont.addEventListener("change", async () => {
-      settings.defaultFont = defaultFont.value;
-      settings.fontMode = fontModeFromDefaultFont(settings.defaultFont);
-      measureCtxCache.clear();
-      checkCache.clear();
-      await ext.storage.local.set({
-        defaultFont: settings.defaultFont,
-        fontMode: settings.fontMode,
-      });
-      await ensureVectorFont();
-      if (isFilterActive()) applySectionFilter(false);
-      debouncedRender(60);
-    });
-    defFontCol.appendChild(defaultFont);
-    defFontGroup.appendChild(defFontLbl);
-    defFontGroup.appendChild(defFontCol);
-    form.appendChild(defFontGroup);
-
-    // Row 2: Свои шрифты
+    // Row 1: Свои шрифты
     const customGroup = document.createElement("div");
     customGroup.className = "row mb-4";
     const customLbl = document.createElement("div");
@@ -2426,15 +2470,15 @@
         const toSave = { keyOverrides };
         if (parsed.settings && typeof parsed.settings === "object") {
           for (const [k, v] of Object.entries(parsed.settings)) {
-            if (v !== undefined && k !== "showEnRef") {
+            if (v !== undefined && k !== "showEnRef" && k !== "fontMode" && k !== "defaultFont") {
               settings[k] = v;
               toSave[k] = v;
             }
           }
-          if (parsed.settings.defaultFont) {
-            settings.fontMode = fontModeFromDefaultFont(parsed.settings.defaultFont);
-            toSave.fontMode = settings.fontMode;
-          }
+          settings.fontMode = "ttf";
+          settings.defaultFont = "auto";
+          toSave.fontMode = "ttf";
+          toSave.defaultFont = "auto";
         }
         await ext.storage.local.set(toSave);
         if (lastKey) loadOverridesIntoState(lastKey);
@@ -2488,7 +2532,6 @@
     page.appendChild(form);
 
     settingsPageRefs = {
-      defaultFont,
       fontsList,
       fontStatus,
       wrapMode,
@@ -2505,6 +2548,7 @@
     if (!header || !root) return;
 
     settingsPageOpen = true;
+    applySettingsHeaderTitle();
     hideDtSiblingsForSettings();
 
     if (settingsPageEl && settingsPageEl.isConnected) {
@@ -2776,6 +2820,7 @@
       filterCtxType = "dw";
       filteredStrings = [];
       filteredPage = 1;
+      filteredPageWindow = 1;
       activeFilteredString = null;
       filterFallbackMode = false;
       sectionCacheKey = "";
@@ -2796,6 +2841,7 @@
     checkNavigation();
     syncSettingsButton();
     if (settingsPageOpen) {
+      applySettingsHeaderTitle();
       hideDtSiblingsForSettings();
       return;
     }
@@ -2906,6 +2952,7 @@
       syncFilterDropdown();
       syncSettingsButton();
       if (settingsPageOpen) {
+        applySettingsHeaderTitle();
         hideDtSiblingsForSettings();
         return;
       }
@@ -2969,9 +3016,8 @@
       changed = true;
     }
     if (changes.defaultFont) {
-      settings.defaultFont =
-        typeof changes.defaultFont.newValue === "string" ? changes.defaultFont.newValue : "ttf";
-      settings.fontMode = fontModeFromDefaultFont(settings.defaultFont);
+      settings.defaultFont = "auto";
+      settings.fontMode = "ttf";
       changed = true;
     }
     if (changes.keyOverrides) {

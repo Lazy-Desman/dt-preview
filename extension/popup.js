@@ -24,7 +24,6 @@
   };
 
   const els = {
-    defaultFont: document.getElementById("default-font"),
     popupUploadHint: document.getElementById("popup-upload-hint"),
     openTabBtn: document.getElementById("open-tab-btn"),
     tabUploadBox: document.getElementById("tab-upload-box"),
@@ -47,10 +46,10 @@
   document.body.classList.toggle("tab-mode", isTabMode);
 
   let settings = {
-    fontMode: "ttf",
-    defaultFont: "ttf",
-    customFonts: [],
     ...engine.DEFAULT_SETTINGS,
+    fontMode: "ttf",
+    defaultFont: "auto",
+    customFonts: [],
   };
   let keyOverrides = {};
   let fontsData = null;
@@ -82,22 +81,10 @@
   }
 
   function getDefaultFontValue() {
-    const df = settings.defaultFont;
-    if (df === "ttf" || df === "operator" || df === "bitmap") return df;
-    if (typeof df === "string" && df.startsWith("custom:")) {
-      const id = df.slice(7);
-      if (settings.customFonts.some((f) => f.id === id)) return df;
-    }
-    if (settings.fontMode === "operator" || settings.fontMode === "bitmap") {
-      return settings.fontMode;
-    }
     return "ttf";
   }
 
-  function fontModeFromDefaultFont(df) {
-    if (df === "operator") return "operator";
-    if (df === "bitmap") return "bitmap";
-    if (typeof df === "string" && df.startsWith("custom:")) return "custom";
+  function fontModeFromDefaultFont() {
     return "ttf";
   }
 
@@ -169,24 +156,6 @@
     els.overridesCount.textContent = `Сохранено настроек строк: ${n}`;
   }
 
-  function populateDefaultFontSelect() {
-    if (!els.defaultFont) return;
-    els.defaultFont.innerHTML = "";
-    const opts = [
-      ["ttf", "Авто (шрифты DeltaruneRus)"],
-      ["operator", "8-bit Operator Plus"],
-      ...settings.customFonts.map((f) => [`custom:${f.id}`, `Свой: ${f.name}`]),
-      ["bitmap", "Растровые шрифты LineChecker"],
-    ];
-    for (const [v, l] of opts) {
-      const opt = document.createElement("option");
-      opt.value = v;
-      opt.textContent = l;
-      els.defaultFont.appendChild(opt);
-    }
-    els.defaultFont.value = getDefaultFontValue();
-  }
-
   function renderCustomFontsList() {
     if (!els.customFontsList) return;
     els.customFontsList.innerHTML = "";
@@ -219,7 +188,6 @@
       els.popupUploadHint.classList.toggle("hidden", isTabMode);
       els.tabUploadBox.classList.toggle("hidden", !isTabMode);
     }
-    populateDefaultFontSelect();
     renderCustomFontsList();
     els.wrapMode.value = settings.wrapMode || "px";
     els.letterSpacing.value = settings.letterSpacing || 0;
@@ -264,13 +232,8 @@
       migrated = true;
     }
 
-    if (!nextSettings.defaultFont) {
-      nextSettings.defaultFont =
-        nextSettings.fontMode === "operator" || nextSettings.fontMode === "bitmap"
-          ? nextSettings.fontMode
-          : "ttf";
-    }
-    nextSettings.fontMode = fontModeFromDefaultFont(nextSettings.defaultFont);
+    nextSettings.defaultFont = "auto";
+    nextSettings.fontMode = "ttf";
 
     settings = nextSettings;
     keyOverrides =
@@ -457,9 +420,8 @@
 
     const ref = `custom:${id}`;
     const nextFonts = settings.customFonts.filter((f) => f.id !== id);
-    let nextDefault = settings.defaultFont;
-    if (nextDefault === ref) nextDefault = "ttf";
-    const nextMode = fontModeFromDefaultFont(nextDefault);
+    const nextDefault = "auto";
+    const nextMode = "ttf";
 
     const nextOverrides = { ...keyOverrides };
     let overridesChanged = false;
@@ -498,19 +460,6 @@
   }
 
   /* ── Events ────────────────────────────────────────────────── */
-
-  if (els.defaultFont) {
-    els.defaultFont.addEventListener("change", async () => {
-      settings.defaultFont = els.defaultFont.value;
-      settings.fontMode = fontModeFromDefaultFont(settings.defaultFont);
-      await ext.storage.local.set({
-        defaultFont: settings.defaultFont,
-        fontMode: settings.fontMode,
-      });
-      await ensureVectorFont();
-      drawMiniPreview();
-    });
-  }
 
   if (els.openTabBtn) {
     els.openTabBtn.addEventListener("click", () => {
@@ -634,15 +583,15 @@
         const toSave = { keyOverrides };
         if (parsed.settings && typeof parsed.settings === "object") {
           for (const [k, v] of Object.entries(parsed.settings)) {
-            if (v !== undefined && k !== "showEnRef") {
+            if (v !== undefined && k !== "showEnRef" && k !== "fontMode" && k !== "defaultFont") {
               settings[k] = v;
               toSave[k] = v;
             }
           }
-          if (parsed.settings.defaultFont) {
-            settings.fontMode = fontModeFromDefaultFont(parsed.settings.defaultFont);
-            toSave.fontMode = settings.fontMode;
-          }
+          settings.fontMode = "ttf";
+          settings.defaultFont = "auto";
+          toSave.fontMode = "ttf";
+          toSave.defaultFont = "auto";
         }
         await ext.storage.local.set(toSave);
         applySettingsToUI();
@@ -686,9 +635,8 @@
       changed = true;
     }
     if (changes.defaultFont) {
-      settings.defaultFont =
-        typeof changes.defaultFont.newValue === "string" ? changes.defaultFont.newValue : "ttf";
-      settings.fontMode = fontModeFromDefaultFont(settings.defaultFont);
+      settings.defaultFont = "auto";
+      settings.fontMode = "ttf";
       changed = true;
     }
     if (changes.keyOverrides) {
