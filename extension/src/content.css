@@ -96,7 +96,8 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  margin-left: 6px;
+  margin-left: 4px;
+  margin-right: 6px;
   padding: 1px 6px;
   font-size: 11px;
   font-weight: 600;
@@ -107,6 +108,44 @@
   border-radius: 4px;
   white-space: nowrap;
   cursor: help;
+}
+
+.dr-row-hidden {
+  display: none !important;
+}
+
+.dr-toolbar-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 10px;
+  padding: 5px 10px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #6b7280;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.dr-toolbar-filter-btn-has {
+  color: #dc2626;
+  border-color: #dc2626;
+}
+
+.dr-toolbar-filter-btn:hover {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-color: #dc2626;
+}
+
+.dr-toolbar-filter-btn-active {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border-color: #dc2626 !important;
 }
 
 #dr-preview-root .dr-controls {

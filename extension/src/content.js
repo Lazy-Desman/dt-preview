@@ -27,6 +27,7 @@
   let debounceTimer = null;
   let mo = null;
   let boundTextarea = null; // track the textarea node we've bound
+  let filterOverflowOnly = false;
   const measureCtxCache = new Map();
   const checkCache = new Map();
 
@@ -317,14 +318,18 @@
     return res;
   }
 
-  function syncOverflowBadge(container, checkRes) {
+  function syncOverflowBadge(container, checkRes, insertFirst) {
     let badge = container.querySelector("[data-dr-overflow-badge]");
     if (checkRes && checkRes.overflow) {
       if (!badge) {
         badge = document.createElement("span");
         badge.setAttribute("data-dr-overflow-badge", "1");
         badge.className = "dr-row-overflow-badge";
-        container.appendChild(badge);
+        if (insertFirst && container.firstChild) {
+          container.insertBefore(badge, container.firstChild);
+        } else {
+          container.appendChild(badge);
+        }
       }
       badge.textContent = "⚠ Вылезает";
       badge.title = checkRes.reason ? `Вылезает (${checkRes.reason})` : "Текст вылезает за пределы окна";
@@ -333,9 +338,39 @@
     }
   }
 
+  function syncToolbarFilterButton(overflowRowCount) {
+    const pagination = document.querySelector("ul.pagination");
+    if (!pagination) return;
+    const paginationCol = pagination.closest(".col");
+    const toolbarCol = paginationCol && paginationCol.previousElementSibling;
+    if (!toolbarCol) return;
+
+    let btn = toolbarCol.querySelector("button[data-dr-filter-btn]");
+    if (!btn) {
+      btn = document.createElement("button");
+      btn.type = "button";
+      btn.setAttribute("data-dr-filter-btn", "1");
+      btn.className = "dr-toolbar-filter-btn";
+      btn.title = "Показать только строки, где перевод вылезает за границы окна";
+      btn.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        filterOverflowOnly = !filterOverflowOnly;
+        checkAllRowsOnPage();
+      });
+      toolbarCol.appendChild(btn);
+    }
+
+    btn.textContent = `⚠ Вылезает: ${overflowRowCount}`;
+    btn.classList.toggle("dr-toolbar-filter-btn-active", filterOverflowOnly);
+    btn.classList.toggle("dr-toolbar-filter-btn-has", overflowRowCount > 0);
+  }
+
   function checkAllRowsOnPage() {
     if (!enData || !fontsData) return;
     const rows = document.querySelectorAll('div[id^="str"]');
+    let overflowRowCount = 0;
+
     for (const row of rows) {
       const keyEl = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
       const rowKey = keyEl && keyEl.textContent ? keyEl.textContent.trim() : "";
@@ -345,6 +380,7 @@
       const transCol = cols[cols.length - 1];
       if (!transCol) continue;
 
+      let rowHasOverflow = false;
       const items = transCol.querySelectorAll(".border-top");
       for (const item of items) {
         const textEl = item.querySelector(".text-left.text-break");
@@ -352,9 +388,15 @@
         const hstack = item.querySelector(".hstack");
         if (!hstack) continue;
         const res = checkOverflowForText(rowKey, textEl.textContent);
-        syncOverflowBadge(hstack, res);
+        if (res.overflow) rowHasOverflow = true;
+        syncOverflowBadge(hstack, res, true);
       }
+
+      if (rowHasOverflow) overflowRowCount++;
+      row.classList.toggle("dr-row-hidden", filterOverflowOnly && !rowHasOverflow);
     }
+
+    syncToolbarFilterButton(overflowRowCount);
   }
 
   /* ── Widget rendering (in-place update) ────────────────────── */
@@ -610,6 +652,7 @@
               (n.id === "dr-preview-root" ||
                 n.hasAttribute?.("data-dr-preview-btn") ||
                 n.hasAttribute?.("data-dr-overflow-badge") ||
+                n.hasAttribute?.("data-dr-filter-btn") ||
                 n.closest?.("#dr-preview-root"))
             ) {
               skip = true;
@@ -626,6 +669,7 @@
               (n.id === "dr-preview-root" ||
                 n.hasAttribute?.("data-dr-preview-btn") ||
                 n.hasAttribute?.("data-dr-overflow-badge") ||
+                n.hasAttribute?.("data-dr-filter-btn") ||
                 n.closest?.("#dr-preview-root"))
             ) {
               skip = true;
