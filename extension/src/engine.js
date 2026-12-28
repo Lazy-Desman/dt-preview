@@ -482,7 +482,11 @@
 
           if (codeType === "m") {
             drawAster = false;
-            runs.push({ text: "", col, kind: "ctrl", code, drawAster: false });
+            let tabs = 0;
+            while (i + 3 + tabs < text.length && text[i + 3 + tabs] === "\t") {
+              tabs += 1;
+            }
+            runs.push({ text: "", col, kind: "ctrl", code, drawAster: false, widePrefTabs: tabs });
             i += 3;
             continue;
           }
@@ -613,6 +617,8 @@
     let prevCh = "";
     let rem = -1; // last space glyph index in current line
     let starIndent = 0;
+    let widePrefTabs = 0;
+    let lastBreakManual = false;
 
     const pipeWidth = () => {
       if (settings.fontMode === "bitmap" || settings.pipeMode === "hspace") {
@@ -621,11 +627,16 @@
       return (measureAdv("*", ctx, font, settings, measureCtx) + measureAdv(" ", ctx, font, settings, measureCtx)) / 2;
     };
 
-    const applyStarIndent = () => {
-      if (starIndent > 0 && curLine.glyphs.length === 0 && curLine.indent === 0) {
-        curLine.indent = starIndent;
-        wx = x0 + starIndent;
-        curLine.right = wx;
+    const applyLineIndent = (includeWidePref) => {
+      if (curLine.glyphs.length === 0 && curLine.indent === 0) {
+        const totalIndent =
+          (starIndent > 0 ? starIndent : 0) +
+          (includeWidePref && widePrefTabs > 0 ? widePrefTabs * ctx.hspace : 0);
+        if (totalIndent > 0) {
+          curLine.indent = totalIndent;
+          wx = x0 + totalIndent;
+          curLine.right = wx;
+        }
       }
     };
 
@@ -640,6 +651,7 @@
     };
 
     const wrapCurrentLine = () => {
+      lastBreakManual = false;
       if (rem > 1) {
         const afterSpace = curLine.glyphs.splice(rem);
         if (afterSpace.length && afterSpace[0].ch === " ") afterSpace.shift();
@@ -648,7 +660,7 @@
             ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
             : x0;
         finishLine();
-        applyStarIndent();
+        applyLineIndent(true);
         const newLineIdx = lines.length;
         for (const g of afterSpace) {
           g.x = wx;
@@ -661,13 +673,14 @@
         rem = -1;
       } else {
         finishLine();
-        applyStarIndent();
+        applyLineIndent(true);
       }
     };
 
     for (const run of runs) {
       if (run.kind === "break" || run.kind === "end") {
         finishLine();
+        lastBreakManual = run.kind === "break";
         if (run.kind === "end") break;
         continue;
       }
@@ -682,6 +695,7 @@
 
       if (run.kind === "ctrl" && run.drawAster === false) {
         drawAster = false;
+        if (run.widePrefTabs > 0) widePrefTabs = run.widePrefTabs;
         continue;
       }
 
@@ -689,8 +703,16 @@
 
       for (let ci = 0; ci < run.text.length; ci++) {
         const ch = run.text[ci];
-        if (lines.length > 0 && curLine.glyphs.length === 0 && curLine.indent === 0 && aster && ch !== "*") {
-          applyStarIndent();
+        if (
+          lines.length > 0 &&
+          curLine.glyphs.length === 0 &&
+          curLine.indent === 0 &&
+          (aster || widePrefTabs > 0) &&
+          ch !== "*"
+        ) {
+          const includeWidePref = !lastBreakManual || ch !== "\t";
+          applyLineIndent(includeWidePref);
+          lastBreakManual = false;
         }
         const adv = measureAdv(ch, ctx, font, settings, measureCtx);
 
@@ -717,7 +739,8 @@
           if (ch === " ") {
             // Space itself crossed the line limit: wrap and consume the space
             finishLine();
-            applyStarIndent();
+            lastBreakManual = false;
+            applyLineIndent(true);
             continue;
           }
           wrapCurrentLine();

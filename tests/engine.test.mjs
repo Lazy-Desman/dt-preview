@@ -411,6 +411,53 @@ describe("DRPreviewEngine", () => {
       assert.equal(lay.lines[0].glyphs[0].w, ctxDef.hspace, "replaced space keeps hspace advance");
     });
 
+    it("wide_pref miniface auto-indent matches Ch5 obj_writer_Other_15.gml (with & without ~2)", () => {
+      const key = "obj_ch5_DWCL01_slash_Step_0_gml_528_0";
+      const enRaw = enData[key];
+      assert.ok(enRaw.includes("~1") && enRaw.includes("~2"), "fixture has ~1 and ~2");
+      const firstVisible = (line) => line.glyphs.find((g) => g.ch !== "\t" && g.ch !== " ");
+
+      // 1. With ~2 present (&\t\t): must NOT double-indent; line 2 aligns with line 1's 'O'
+      const enExpanded = engine.expandSubs(key, enRaw, subsData);
+      const enRuns = engine.formatText(enExpanded, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const enLay = engine.layoutText(enRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      assert.equal(enLay.lines.length, 2, "EN with ~2 splits into 2 lines");
+      const enL0 = firstVisible(enLay.lines[0]);
+      const enL1 = firstVisible(enLay.lines[1]);
+      assert.equal(enL0.ch, "O");
+      assert.equal(enL1.ch, "p");
+      assert.equal(enL0.x, 4 * ctxDef.hspace, "line 1 starts at 2 tabs + * + space = 4*hspace");
+      assert.equal(enL1.x, enL0.x, "line 2 with &\\t\\t must NOT double-indent");
+
+      // 2. With ~2 removed (Russian translation): auto-wrapped lines 2 and 3 align with 'О'
+      const ruRaw = "~1* Ох^1, ВСЁ НАМНОГО ХУЖЕ^1! Терь я должен быть наказан вечнонаказуемым стилем.../%";
+      const ruExpanded = engine.expandSubs(key, ruRaw, subsData);
+      const ruRuns = engine.formatText(ruExpanded, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const ruLay = engine.layoutText(ruRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      assert.ok(ruLay.lines.length >= 3, `RU should wrap onto >= 3 lines, got ${ruLay.lines.length}`);
+      const ruL0 = firstVisible(ruLay.lines[0]);
+      assert.equal(ruL0.ch, "О");
+      assert.equal(ruL0.x, 4 * ctxDef.hspace);
+      for (let li = 1; li < ruLay.lines.length; li++) {
+        const first = firstVisible(ruLay.lines[li]);
+        assert.equal(first.x, ruL0.x, `RU line ${li} ('${first.ch}') aligns with line 0 '${ruL0.ch}'`);
+      }
+
+      // 3. Explicit & without leading \t after \m4\t\t* indents by widePrefTabs + starIndent
+      const manualRuns = engine.formatText("\\m4\t\t* One&Two", ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const manualLay = engine.layoutText(manualRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      assert.equal(manualLay.lines.length, 2);
+      assert.equal(firstVisible(manualLay.lines[1]).x, 4 * ctxDef.hspace);
+
+      // 4. 1-tab wide_pref (\m2\t* ...) indents continuation lines by 1*hspace + 2*hspace = 3*hspace
+      const oneTab = "\\m2\t* " + "word ".repeat(10);
+      const oneRuns = engine.formatText(oneTab, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const oneLay = engine.layoutText(oneRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      assert.ok(oneLay.lines.length >= 2);
+      assert.equal(firstVisible(oneLay.lines[1]).x, firstVisible(oneLay.lines[0]).x);
+      assert.equal(firstVisible(oneLay.lines[1]).x, 3 * ctxDef.hspace);
+    });
+
     it("/ and % end markers stop layout when !ctx.hashNewline, kept in ui", () => {
       const text = "Hello/%ignored";
       const dwRuns = engine.formatText(text, engine.DEFAULT_CTX.dw, false, BITMAP_SETTINGS, bmFont, mc);
