@@ -1332,10 +1332,6 @@
       });
       ctxCheckWrap.appendChild(ctxCheck);
 
-      const ctxLabel = document.createElement("span");
-      ctxLabel.className = "input-group-text dr-filter-yellow-text";
-      ctxLabel.textContent = "Тип строки";
-
       const ctxSelect = document.createElement("select");
       ctxSelect.className = "form-select dr-filter-yellow-select";
       ctxSelect.setAttribute("data-dr-filter-ctx", "1");
@@ -1354,7 +1350,6 @@
       });
 
       ctxGroup.appendChild(ctxCheckWrap);
-      ctxGroup.appendChild(ctxLabel);
       ctxGroup.appendChild(ctxSelect);
 
       panel.appendChild(ovGroup);
