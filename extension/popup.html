@@ -13,7 +13,7 @@
       <section>
         <label class="section-label">Режим шрифта</label>
         <div class="radio-row">
-          <label><input type="radio" name="fontMode" value="bitmap" /> Игровые шрифты DELTARUNE (по умолчанию)</label>
+          <label><input type="radio" name="fontMode" value="ttf" /> Шрифты DeltaruneRus TTF (по умолчанию)</label>
         </div>
         <div class="radio-row">
           <label><input type="radio" name="fontMode" value="operator" /> 8-bit Operator Plus (встроенный)</label>
@@ -21,11 +21,14 @@
         <div class="radio-row">
           <label><input type="radio" name="fontMode" value="custom" /> Свой шрифт (.ttf / .otf / .woff / .woff2)</label>
         </div>
+        <div class="radio-row">
+          <label><input type="radio" name="fontMode" value="bitmap" /> Растровые шрифты LineChecker</label>
+        </div>
 
         <div id="custom-font-section" class="mt-8 hidden">
           <label class="section-label">Загрузить шрифт</label>
           <div id="popup-upload-hint" class="hidden">
-            <p class="font-status">В Firefox выбор файла закрывает попап — открой настройки во вкладке:</p>
+            <p class="font-status">В Firefox выбор файла закрывает попап — открой настройки во вкладке или через фиолетовую кнопку шестерёнки на странице:</p>
             <button type="button" id="open-tab-btn" class="btn-primary">Открыть выбор шрифта во вкладке</button>
           </div>
           <div id="tab-upload-box">
@@ -54,6 +57,20 @@
           <input type="checkbox" id="show-en-ref" />
           Показывать оригинал EN с кодами под превью
         </label>
+      </section>
+
+      <section>
+        <label class="section-label">Экспорт / Импорт типов строк и шрифтов</label>
+        <div id="overrides-count" class="font-status">Сохранено настроек строк: 0</div>
+        <div class="btn-row">
+          <button type="button" id="export-json-btn" class="btn-primary">Экспортировать JSON</button>
+          <label class="btn-secondary">
+            Импортировать JSON
+            <input type="file" id="import-json-file" accept=".json,application/json" class="hidden" />
+          </label>
+        </div>
+        <button type="button" id="reset-overrides-btn" class="btn-danger">Сбросить все переопределения</button>
+        <div id="io-status" class="font-status"></div>
       </section>
 
       <section>

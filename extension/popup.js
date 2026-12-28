@@ -1,4 +1,4 @@
-/* Popup script — settings + live mini preview */
+/* Popup script — settings + live mini preview + JSON export/import */
 (function () {
   "use strict";
 
@@ -9,6 +9,19 @@
   if (!engine) return;
 
   const SAMPLE_TEXT = "* Привет, Крис! Как дела в Тёмном мире?";
+
+  const FALLBACK_BUNDLED_TTF_FONTS = {
+    fnt_mainbig: { file: "fnt_mainbig.ttf", pt: 24, px: 32 },
+    fnt_main: { file: "fnt_main.ttf", pt: 12, px: 16 },
+    fnt_dotumche: { file: "fnt_dotumche.ttf", pt: 12, px: 16 },
+    fnt_8bit: { file: "fnt_8bit.ttf", pt: 12, px: 16 },
+    fnt_comicsans: { file: "fnt_comicsans.ttf", pt: 10, px: 13 },
+    fnt_legend: { file: "fnt_legend.ttf", pt: 12, px: 16 },
+    fnt_main_mono: { file: "fnt_main_mono.ttf", pt: 12, px: 16 },
+    fnt_mainbig_mono: { file: "fnt_mainbig_mono.ttf", pt: 24, px: 32 },
+    fnt_small: { file: "fnt_small.ttf", pt: 6, px: 8 },
+    fnt_tinynoelle: { file: "fnt_tinynoelle.ttf", pt: 7, px: 9 },
+  };
 
   const els = {
     fontMode: document.querySelectorAll('input[name="fontMode"]'),
@@ -22,6 +35,11 @@
     wrapMode: document.getElementById("wrap-mode"),
     letterSpacing: document.getElementById("letter-spacing"),
     showEnRef: document.getElementById("show-en-ref"),
+    overridesCount: document.getElementById("overrides-count"),
+    exportJsonBtn: document.getElementById("export-json-btn"),
+    importJsonFile: document.getElementById("import-json-file"),
+    resetOverridesBtn: document.getElementById("reset-overrides-btn"),
+    ioStatus: document.getElementById("io-status"),
     miniPreview: document.getElementById("mini-preview"),
   };
 
@@ -30,23 +48,113 @@
     window.innerWidth > 420;
   document.body.classList.toggle("tab-mode", isTabMode);
 
-  let settings = { ...engine.DEFAULT_SETTINGS };
+  let settings = { fontMode: "ttf", ...engine.DEFAULT_SETTINGS };
+  let keyOverrides = {};
   let fontsData = null;
   let bitmapFonts = null;
   let operatorFontLoaded = false;
   let activeCustomFace = null;
+  const loadedBundledFonts = new Map();
+
+  function getBundledTtfFonts() {
+    return engine.BUNDLED_TTF_FONTS || FALLBACK_BUNDLED_TTF_FONTS;
+  }
+
+  function getVectorFontPx(ctxDef, fontKey) {
+    if (typeof engine.getVectorFontPx === "function") {
+      return engine.getVectorFontPx(ctxDef, fontKey);
+    }
+    const bundled = getBundledTtfFonts();
+    if (fontKey && bundled[fontKey] && bundled[fontKey].px) {
+      return bundled[fontKey].px;
+    }
+    return Math.round(((ctxDef && ctxDef.vspace) || 18) * 0.72);
+  }
+
+  function parseImportedConfig(jsonText) {
+    if (typeof engine.parseImportedConfig === "function") {
+      return engine.parseImportedConfig(jsonText);
+    }
+    const data = JSON.parse(jsonText);
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      throw new Error("Неверный формат JSON");
+    }
+    const result = { settings: {}, keyOverrides: {} };
+    if (data.settings && typeof data.settings === "object") {
+      const s = data.settings;
+      if (["ttf", "operator", "custom", "bitmap"].includes(s.fontMode)) {
+        result.settings.fontMode = s.fontMode;
+      }
+      if (["px", "chars"].includes(s.wrapMode)) {
+        result.settings.wrapMode = s.wrapMode;
+      }
+      if (s.letterSpacing !== undefined && Number.isFinite(Number(s.letterSpacing))) {
+        result.settings.letterSpacing = Math.max(-4, Math.min(8, Number(s.letterSpacing)));
+      }
+      if (typeof s.showEnRef === "boolean") {
+        result.settings.showEnRef = s.showEnRef;
+      }
+    }
+    if (data.keyOverrides && typeof data.keyOverrides === "object" && !Array.isArray(data.keyOverrides)) {
+      const bundled = getBundledTtfFonts();
+      for (const [k, v] of Object.entries(data.keyOverrides)) {
+        if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+        const entry = {};
+        if (typeof v.ctx === "string" && v.ctx !== "auto" && engine.DEFAULT_CTX[v.ctx]) {
+          entry.ctx = v.ctx;
+        }
+        if (v.face === "portrait" || v.face === "none") {
+          entry.face = v.face;
+        }
+        if (
+          typeof v.font === "string" &&
+          v.font !== "auto" &&
+          (bundled[v.font] || v.font === "operator" || v.font === "custom")
+        ) {
+          entry.font = v.font;
+        }
+        if (Object.keys(entry).length > 0) {
+          result.keyOverrides[k] = entry;
+        }
+      }
+    }
+    return result;
+  }
+
+  function setStatus(el, text, kind) {
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove("ok", "error");
+    if (kind === "ok") el.classList.add("ok");
+    if (kind === "error") el.classList.add("error");
+  }
 
   function setFontStatus(text, isError) {
-    if (!els.fontStatus) return;
-    els.fontStatus.textContent = text;
-    els.fontStatus.classList.toggle("error", !!isError);
+    setStatus(els.fontStatus, text, isError ? "error" : "");
+  }
+
+  function updateOverridesCount() {
+    if (!els.overridesCount) return;
+    const n = Object.keys(keyOverrides || {}).length;
+    els.overridesCount.textContent = `Сохранено настроек строк: ${n}`;
   }
 
   /* ── Load ──────────────────────────────────────────────────── */
 
   async function load() {
-    const stored = await ext.storage.local.get(engine.DEFAULT_SETTINGS);
-    settings = { ...engine.DEFAULT_SETTINGS, ...stored };
+    const stored = await ext.storage.local.get({
+      ...engine.DEFAULT_SETTINGS,
+      keyOverrides: {},
+    });
+    const nextSettings = { ...engine.DEFAULT_SETTINGS };
+    for (const k of Object.keys(engine.DEFAULT_SETTINGS)) {
+      if (stored[k] !== undefined) nextSettings[k] = stored[k];
+    }
+    settings = nextSettings;
+    keyOverrides =
+      stored.keyOverrides && typeof stored.keyOverrides === "object" && !Array.isArray(stored.keyOverrides)
+        ? stored.keyOverrides
+        : {};
     applySettingsToUI();
     await loadFontsData();
     await ensureVectorFont();
@@ -70,6 +178,7 @@
     els.wrapMode.value = settings.wrapMode || "px";
     els.letterSpacing.value = settings.letterSpacing || 0;
     els.showEnRef.checked = !!settings.showEnRef;
+    updateOverridesCount();
   }
 
   async function loadFontsData() {
@@ -92,7 +201,28 @@
     return ff;
   }
 
+  async function ensureBundledFont(fontKey) {
+    const bundled = getBundledTtfFonts();
+    const entry = bundled[fontKey];
+    if (!entry || !entry.file) return null;
+    if (loadedBundledFonts.has(fontKey)) return loadedBundledFonts.get(fontKey);
+
+    const family = "DRFont_" + fontKey;
+    try {
+      await loadFontFaceFromUrl(family, ext.runtime.getURL("assets/fonts/" + entry.file));
+      loadedBundledFonts.set(fontKey, family);
+      return family;
+    } catch (e) {
+      console.warn("[DRPreview] bundled font load error:", fontKey, e);
+      return null;
+    }
+  }
+
   async function ensureVectorFont() {
+    if (settings.fontMode === "ttf") {
+      await ensureBundledFont(engine.DEFAULT_CTX.dw.font || "fnt_mainbig");
+      return;
+    }
     if (settings.fontMode === "operator") {
       if (!operatorFontLoaded) {
         try {
@@ -136,19 +266,23 @@
       bitmapFont = bitmapFonts[ctxDef.font] || bitmapFonts.fnt_main;
     }
 
-    // Build a real measureCtx for loaded vector fonts only
-    const vectorFont =
-      settings.fontMode === "operator" && operatorFontLoaded
-        ? "DR8BitOperator"
-        : settings.fontMode === "custom" && activeCustomFace
-          ? "DRCustomFont"
-          : null;
+    let fontKey = ctxDef.font;
+    let vectorFont = null;
+    if (settings.fontMode === "ttf") {
+      vectorFont = loadedBundledFonts.get(ctxDef.font) || null;
+    } else if (settings.fontMode === "operator" && operatorFontLoaded) {
+      fontKey = "operator";
+      vectorFont = "DR8BitOperator";
+    } else if (settings.fontMode === "custom" && activeCustomFace) {
+      fontKey = "custom";
+      vectorFont = "DRCustomFont";
+    }
 
     let measureCtx = null;
     if (vectorFont && canvas) {
       const mctx = document.createElement("canvas").getContext("2d");
       if (mctx) {
-        const vp = Math.round(ctxDef.vspace * 0.72);
+        const vp = getVectorFontPx(ctxDef, fontKey);
         mctx.font = `${vp}px "${vectorFont}", monospace`;
         measureCtx = { fontFamily: vectorFont, measureText: (ch) => mctx.measureText(ch) };
       }
@@ -159,11 +293,13 @@
 
     g.clearRect(0, 0, canvas.width, canvas.height);
     engine.drawPreview(canvas, {
-      ctx: { ...ctxDef, paper: "#0a0a10" },
+      ctx: { ...ctxDef, paper: "#000000" },
       face: face,
       lay: lay,
       bitmapFont: bitmapFont,
       vectorFontFamily: vectorFont,
+      vectorFontPx: getVectorFontPx(ctxDef, fontKey),
+      fontKey: fontKey,
       settings: settings,
     });
   }
@@ -210,10 +346,9 @@
       return;
     }
 
-    let buf;
     let validatedFace;
     try {
-      buf = await file.arrayBuffer();
+      const buf = await file.arrayBuffer();
       validatedFace = new FontFace("DRCustomFont", buf);
       await validatedFace.load();
     } catch (err) {
@@ -283,21 +418,22 @@
 
     settings.customFontName = "";
     settings.customFontDataUrl = "";
-    settings.fontMode = "bitmap";
+    settings.fontMode = "ttf";
     try {
       await ext.storage.local.set({
         customFontName: "",
         customFontDataUrl: "",
-        fontMode: "bitmap",
+        fontMode: "ttf",
       });
     } catch (err) {
       console.warn("[DRPreview] removeFont storage error:", err);
     }
     setFontStatus("Шрифт удалён", false);
     els.fontMode.forEach((r) => {
-      r.checked = r.value === "bitmap";
+      r.checked = r.value === "ttf";
     });
     els.customSection.classList.add("hidden");
+    await ensureVectorFont();
     drawMiniPreview();
   });
 
@@ -308,7 +444,8 @@
   });
 
   els.letterSpacing.addEventListener("input", async () => {
-    settings.letterSpacing = Number(els.letterSpacing.value) || 0;
+    const n = Number(els.letterSpacing.value);
+    settings.letterSpacing = Number.isFinite(n) ? Math.max(-4, Math.min(8, n)) : 0;
     await ext.storage.local.set({ letterSpacing: settings.letterSpacing });
     drawMiniPreview();
   });
@@ -317,6 +454,76 @@
     settings.showEnRef = els.showEnRef.checked;
     await ext.storage.local.set({ showEnRef: settings.showEnRef });
   });
+
+  if (els.exportJsonBtn) {
+    els.exportJsonBtn.addEventListener("click", () => {
+      const payload = {
+        version: 1,
+        settings: {
+          fontMode: settings.fontMode,
+          wrapMode: settings.wrapMode,
+          letterSpacing: settings.letterSpacing,
+          showEnRef: settings.showEnRef,
+        },
+        keyOverrides,
+      };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "deltarune-preview-overrides.json";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setStatus(els.ioStatus, "Экспортировано в deltarune-preview-overrides.json", "ok");
+    });
+  }
+
+  if (els.importJsonFile) {
+    els.importJsonFile.addEventListener("change", async (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = parseImportedConfig(text);
+        if (parsed && parsed.ok === false) {
+          throw new Error(parsed.error || "Неверный формат JSON");
+        }
+        const importedCount = Object.keys(parsed.keyOverrides || {}).length;
+        keyOverrides = { ...keyOverrides, ...(parsed.keyOverrides || {}) };
+        const toSave = { keyOverrides };
+        if (parsed.settings && typeof parsed.settings === "object") {
+          for (const [k, v] of Object.entries(parsed.settings)) {
+            if (v !== undefined) {
+              settings[k] = v;
+              toSave[k] = v;
+            }
+          }
+        }
+        await ext.storage.local.set(toSave);
+        applySettingsToUI();
+        setStatus(els.ioStatus, `Импортировано переопределений: ${importedCount}`, "ok");
+        await ensureVectorFont();
+        drawMiniPreview();
+      } catch (err) {
+        console.warn("[DRPreview] import error:", err);
+        setStatus(els.ioStatus, `⚠ Ошибка импорта: ${err.message || err}`, "error");
+      } finally {
+        els.importJsonFile.value = "";
+      }
+    });
+  }
+
+  if (els.resetOverridesBtn) {
+    els.resetOverridesBtn.addEventListener("click", async () => {
+      if (!confirm("Сбросить все сохранённые типы строк, портреты и шрифты?")) return;
+      keyOverrides = {};
+      await ext.storage.local.set({ keyOverrides: {} });
+      updateOverridesCount();
+      setStatus(els.ioStatus, "Все переопределения сброшены", "ok");
+    });
+  }
 
   ext.storage.onChanged.addListener(async (changes, area) => {
     if (area !== "local") return;
@@ -330,6 +537,12 @@
           changed = true;
         }
       }
+    }
+    if (changes.keyOverrides) {
+      const nextOv = changes.keyOverrides.newValue;
+      keyOverrides =
+        nextOv && typeof nextOv === "object" && !Array.isArray(nextOv) ? nextOv : {};
+      updateOverridesCount();
     }
     if (changes.customFontDataUrl) {
       if (activeCustomFace) {

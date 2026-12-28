@@ -10,23 +10,36 @@
 }
 
 #dr-preview-root.dr-card {
-  background: #121218;
+  background: #000000;
   border: 1px solid #333344;
   border-radius: 6px;
   padding: 8px 10px;
   color: #e0e0e0;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: none;
 }
 
-#dr-preview-root .dr-header {
+#dr-preview-root .dr-canvas-wrap {
+  overflow-x: auto;
+  background: #000000;
+  border-radius: 4px;
+  margin: 0 0 6px 0;
+}
+
+#dr-preview-root .dr-preview-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+#dr-preview-root .dr-bottom-bar {
   display: flex;
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
-  margin-bottom: 6px;
 }
 
-#dr-preview-root .dr-title {
+#dr-preview-root .dr-status {
   font-size: 13px;
   font-weight: 600;
   white-space: nowrap;
@@ -40,46 +53,72 @@
   color: #f87171;
 }
 
-#dr-preview-root .dr-type-label {
-  font-size: 11px;
-  color: #8888aa;
-  margin-left: 4px;
+#dr-preview-root .dr-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: auto;
 }
 
-#dr-preview-root .dr-source-pill {
-  display: inline-block;
+#dr-preview-root select.dr-select {
+  background: #14141c;
+  color: #d0d0e0;
+  border: 1px solid #444455;
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 2px 5px;
+  max-width: 165px;
+}
+
+#dr-preview-root button.dr-btn {
+  background: #1e1e2a;
+  color: #d0d0e0;
+  border: 1px solid #444455;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 7px;
+  cursor: pointer;
+}
+
+#dr-preview-root button.dr-btn:hover {
+  background: #2f2f40;
+}
+
+#dr-preview-root .dr-footer {
+  font-size: 11px;
+  color: #666680;
+  margin-top: 6px;
+  line-height: 1.4;
+}
+
+#dr-preview-root .dr-enref {
+  font-family: "SF Mono", "Cascadia Code", Consolas, monospace;
   font-size: 10px;
-  font-weight: 500;
-  color: #a5b4fc;
-  background: #1e2036;
-  border: 1px solid #353960;
-  border-radius: 10px;
-  padding: 1px 6px;
-  margin-left: 6px;
-  vertical-align: middle;
+  color: #8888aa;
+  margin-top: 2px;
+  word-break: break-all;
+  white-space: pre-wrap;
 }
 
-#dr-preview-root button.dr-btn-text {
-  font-size: 11px;
-  padding: 3px 7px;
-  color: #c7d2fe;
-}
-
+/* Variant "Предпросмотр" button — matches Bootstrap 5.3 .btn sizing */
 .dr-variant-preview-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
   margin-left: 8px;
-  padding: 4px 10px;
-  font-size: 12px;
-  line-height: 1.4;
+  padding: 0.375rem 0.75rem;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  border-radius: 0.375rem;
   color: #4f46e5;
   background: transparent;
   border: 1px solid #4f46e5;
-  border-radius: 4px;
   cursor: pointer;
   vertical-align: middle;
-  transition: background-color 0.15s, color 0.15s;
+  transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
 
 .dr-variant-preview-btn:hover {
@@ -87,8 +126,10 @@
   color: #ffffff;
 }
 
-.dr-variant-preview-btn-active {
+.dr-variant-preview-btn-active,
+.dr-variant-preview-btn-active:hover {
   background: #4f46e5;
+  border-color: #4f46e5;
   color: #ffffff;
 }
 
@@ -114,110 +155,210 @@
   display: none !important;
 }
 
-.dr-toolbar-filter-btn {
+/* DT Filter dropdown injected section */
+.dr-filter-panel {
+  border-top: 1px solid #dee2e6;
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+.dr-filter-panel .dr-filter-overflow-label {
+  flex: 1;
+}
+
+/* Purple settings button next to DT's cog button — exact Bootstrap .btn sizing */
+.dr-dt-settings-btn {
   display: inline-flex;
   align-items: center;
-  margin-left: 10px;
-  padding: 5px 10px;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1.4;
-  color: #6b7280;
-  background: #ffffff;
-  border: 1px solid #d1d5db;
-  border-radius: 6px;
+  justify-content: center;
+  margin-right: 8px;
+  padding: 0.375rem 0.75rem;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.5;
+  border-radius: 0.375rem;
+  color: #7c3aed;
+  background: transparent;
+  border: 1px solid #7c3aed;
   cursor: pointer;
-  white-space: nowrap;
+  vertical-align: middle;
   transition: background-color 0.15s, color 0.15s, border-color 0.15s;
 }
 
-.dr-toolbar-filter-btn-has {
-  color: #dc2626;
-  border-color: #dc2626;
+.dr-dt-settings-btn:hover,
+.dr-dt-settings-btn:focus {
+  background: #7c3aed;
+  border-color: #7c3aed;
+  color: #ffffff;
 }
 
-.dr-toolbar-filter-btn:hover {
-  background: #fef2f2;
-  color: #b91c1c;
-  border-color: #dc2626;
-}
-
-.dr-toolbar-filter-btn-active {
-  background: #dc2626 !important;
-  color: #ffffff !important;
-  border-color: #dc2626 !important;
-}
-
-#dr-preview-root .dr-controls {
+/* In-page Settings Modal */
+#dr-settings-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.72);
   display: flex;
   align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-  margin-left: auto;
+  justify-content: center;
+  padding: 16px;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  box-sizing: border-box;
 }
 
-#dr-preview-root select.dr-select {
-  background: #1e1e28;
-  color: #c0c0d0;
-  border: 1px solid #444455;
-  border-radius: 4px;
-  font-size: 11px;
-  padding: 2px 4px;
-  max-width: 140px;
+#dr-settings-modal .dr-modal-card {
+  width: 100%;
+  max-width: 480px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #121218;
+  color: #e0e0e0;
+  border: 1px solid #333344;
+  border-radius: 8px;
+  padding: 16px 18px;
+  box-sizing: border-box;
 }
 
-#dr-preview-root button.dr-btn {
-  background: #2a2a38;
-  color: #c0c0d0;
+#dr-settings-modal .dr-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+#dr-settings-modal .dr-modal-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #c4b5fd;
+  margin: 0;
+}
+
+#dr-settings-modal .dr-modal-close {
+  background: transparent;
   border: 1px solid #444455;
   border-radius: 4px;
-  font-size: 14px;
+  color: #c0c0d0;
+  font-size: 18px;
   line-height: 1;
-  padding: 2px 6px;
+  padding: 2px 8px;
   cursor: pointer;
 }
 
-#dr-preview-root button.dr-btn:hover {
-  background: #3a3a48;
+#dr-settings-modal .dr-modal-close:hover {
+  background: #2a2a38;
+  color: #ffffff;
 }
 
-#dr-preview-root .dr-canvas-wrap {
-  overflow-x: auto;
-  background: #0a0a10;
-  border-radius: 4px;
-  margin: 4px 0;
+#dr-settings-modal .dr-modal-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid #222233;
 }
 
-#dr-preview-root .dr-preview-canvas {
-  display: block;
-  max-width: 100%;
-  height: auto;
-  image-rendering: pixelated;
-}
-
-#dr-preview-root .dr-footer {
+#dr-settings-modal .dr-modal-label {
   font-size: 11px;
-  color: #666680;
-  margin-top: 4px;
-  line-height: 1.4;
-}
-
-#dr-preview-root .dr-key {
-  font-family: "SF Mono", "Cascadia Code", Consolas, monospace;
-  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
   color: #8888aa;
-  word-break: break-all;
 }
 
-#dr-preview-root .dr-metrics {
-  color: #666680;
+#dr-settings-modal .dr-modal-radio,
+#dr-settings-modal .dr-modal-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #d0d0e0;
+  cursor: pointer;
 }
 
-#dr-preview-root .dr-enref {
-  font-family: "SF Mono", "Cascadia Code", Consolas, monospace;
-  font-size: 10px;
-  color: #555570;
-  margin-top: 2px;
-  word-break: break-all;
-  white-space: pre-wrap;
+#dr-settings-modal .dr-modal-radio input,
+#dr-settings-modal .dr-modal-checkbox input {
+  accent-color: #7c3aed;
+  cursor: pointer;
+}
+
+#dr-settings-modal select.dr-modal-input,
+#dr-settings-modal input[type="number"].dr-modal-input {
+  background: #1e1e28;
+  color: #e0e0e0;
+  border: 1px solid #444455;
+  border-radius: 4px;
+  padding: 6px 8px;
+  font-size: 13px;
+}
+
+#dr-settings-modal input[type="number"].dr-modal-input {
+  width: 96px;
+}
+
+#dr-settings-modal input[type="file"].dr-modal-file {
+  font-size: 12px;
+  color: #c0c0d0;
+}
+
+#dr-settings-modal .dr-modal-status {
+  font-size: 12px;
+  color: #9ca3af;
+  word-break: break-word;
+}
+
+#dr-settings-modal .dr-modal-status.ok {
+  color: #4ade80;
+}
+
+#dr-settings-modal .dr-modal-status.error {
+  color: #f87171;
+}
+
+#dr-settings-modal .dr-modal-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#dr-settings-modal .dr-modal-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #7c3aed;
+  color: #ffffff;
+  border: 1px solid #8b5cf6;
+  border-radius: 4px;
+  padding: 6px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+#dr-settings-modal .dr-modal-btn:hover {
+  background: #6d28d9;
+}
+
+#dr-settings-modal .dr-modal-btn-secondary {
+  background: #232334;
+  color: #e0e0e0;
+  border: 1px solid #444455;
+}
+
+#dr-settings-modal .dr-modal-btn-secondary:hover {
+  background: #313148;
+}
+
+#dr-settings-modal .dr-modal-btn-danger {
+  background: #3a1a1a;
+  color: #f87171;
+  border: 1px solid #662222;
+}
+
+#dr-settings-modal .dr-modal-btn-danger:hover {
+  background: #552222;
+}
+
+#dr-settings-modal .dr-hidden {
+  display: none !important;
 }

@@ -98,8 +98,22 @@
     },
   };
 
+  const BUNDLED_TTF_FONTS = {
+    fnt_mainbig:      { file: "fnt_mainbig.ttf",      px: 32, label: "fnt_mainbig (Тёмный мир)" },
+    fnt_main:         { file: "fnt_main.ttf",         px: 16, label: "fnt_main (Светлый мир / UI)" },
+    fnt_dotumche:     { file: "fnt_dotumche.ttf",     px: 16, label: "fnt_dotumche (Облачко)" },
+    fnt_mainbig_mono: { file: "fnt_mainbig_mono.ttf", px: 32, label: "fnt_mainbig_mono" },
+    fnt_main_mono:    { file: "fnt_main_mono.ttf",    px: 16, label: "fnt_main_mono" },
+    fnt_8bit:         { file: "fnt_8bit.ttf",         px: 16, label: "fnt_8bit" },
+    fnt_comicsans:    { file: "fnt_comicsans.ttf",    px: 13, label: "fnt_comicsans" },
+    fnt_legend:       { file: "fnt_legend.ttf",       px: 16, label: "fnt_legend" },
+    fnt_small:        { file: "fnt_small.ttf",        px: 8,  label: "fnt_small" },
+    fnt_tinynoelle:   { file: "fnt_tinynoelle.ttf",   px: 9,  label: "fnt_tinynoelle" },
+    "8bit_operator":  { file: "8bitOperatorPlus-Regular.ttf", px: null, label: "8-bit Operator Plus" },
+  };
+
   const DEFAULT_SETTINGS = {
-    fontMode: "bitmap",
+    fontMode: "ttf",
     customFontName: "",
     customFontDataUrl: "",
     wrapMode: "px",
@@ -108,6 +122,9 @@
     showEnRef: false,
     collapsed: false,
   };
+
+  const VALID_FONT_MODES = new Set(["ttf", "bitmap", "operator", "custom"]);
+  const VALID_WRAP_MODES = new Set(["px", "chars"]);
 
   const COLORS = {
     R: "#ff0000",
@@ -278,6 +295,98 @@
     return out;
   }
 
+  function getVectorFontPx(ctxDef, fontKey) {
+    if (fontKey && BUNDLED_TTF_FONTS[fontKey] && BUNDLED_TTF_FONTS[fontKey].px) {
+      return BUNDLED_TTF_FONTS[fontKey].px;
+    }
+    return Math.round(ctxDef.vspace * 0.72);
+  }
+
+  function parseImportedConfig(jsonText) {
+    let data = jsonText;
+    if (typeof jsonText === "string") {
+      try {
+        data = JSON.parse(jsonText);
+      } catch (err) {
+        return { ok: false, error: "Invalid JSON: " + (err && err.message ? err.message : String(err)) };
+      }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) {
+      return { ok: false, error: "Config must be a JSON object" };
+    }
+
+    const keyOverrides = {};
+    if (data.keyOverrides !== undefined) {
+      if (!data.keyOverrides || typeof data.keyOverrides !== "object" || Array.isArray(data.keyOverrides)) {
+        return { ok: false, error: "keyOverrides must be an object" };
+      }
+      for (const [k, v] of Object.entries(data.keyOverrides)) {
+        if (!v || typeof v !== "object" || Array.isArray(v)) {
+          return { ok: false, error: `Invalid override for key "${k}"` };
+        }
+        const clean = {};
+        if (v.ctx !== undefined) {
+          if (typeof v.ctx !== "string" || !Object.prototype.hasOwnProperty.call(DEFAULT_CTX, v.ctx)) {
+            return { ok: false, error: `Invalid ctx "${v.ctx}" for key "${k}"` };
+          }
+          clean.ctx = v.ctx;
+        }
+        if (v.face !== undefined) {
+          if (typeof v.face !== "boolean" && v.face !== "portrait" && v.face !== "none") {
+            return { ok: false, error: `Invalid face for key "${k}"` };
+          }
+          clean.face = v.face;
+        }
+        if (v.font !== undefined) {
+          const validFont =
+            v.font === "" ||
+            v.font === "operator" ||
+            v.font === "custom" ||
+            Object.prototype.hasOwnProperty.call(BUNDLED_TTF_FONTS, v.font);
+          if (typeof v.font !== "string" || !validFont) {
+            return { ok: false, error: `Invalid font "${v.font}" for key "${k}"` };
+          }
+          clean.font = v.font;
+        }
+        keyOverrides[k] = clean;
+      }
+    }
+
+    const settings = {};
+    if (data.settings !== undefined) {
+      if (!data.settings || typeof data.settings !== "object" || Array.isArray(data.settings)) {
+        return { ok: false, error: "settings must be an object" };
+      }
+      const s = data.settings;
+      if (s.fontMode !== undefined) {
+        if (typeof s.fontMode !== "string" || !VALID_FONT_MODES.has(s.fontMode)) {
+          return { ok: false, error: `Invalid fontMode "${s.fontMode}"` };
+        }
+        settings.fontMode = s.fontMode;
+      }
+      if (s.wrapMode !== undefined) {
+        if (typeof s.wrapMode !== "string" || !VALID_WRAP_MODES.has(s.wrapMode)) {
+          return { ok: false, error: `Invalid wrapMode "${s.wrapMode}"` };
+        }
+        settings.wrapMode = s.wrapMode;
+      }
+      if (s.letterSpacing !== undefined) {
+        if (typeof s.letterSpacing !== "number" || !Number.isFinite(s.letterSpacing)) {
+          return { ok: false, error: "Invalid letterSpacing" };
+        }
+        settings.letterSpacing = s.letterSpacing;
+      }
+      if (s.showEnRef !== undefined) {
+        if (typeof s.showEnRef !== "boolean") {
+          return { ok: false, error: "Invalid showEnRef" };
+        }
+        settings.showEnRef = s.showEnRef;
+      }
+    }
+
+    return { ok: true, keyOverrides, settings };
+  }
+
   /* ── Measurement ───────────────────────────────────────────── */
 
   function measureAdv(ch, ctx, font, settings, measureCtx) {
@@ -292,10 +401,12 @@
       }
       return ctx.hspace;
     }
-    if (measureCtx && (settings.fontMode === "operator" || settings.fontMode === "custom")) {
-      if (measureCtx.fontFamily) {
-        return measureCtx.measureText(ch).width + (settings.letterSpacing || 0);
-      }
+    if (
+      measureCtx &&
+      measureCtx.fontFamily &&
+      (!font || settings.fontMode === "operator" || settings.fontMode === "custom")
+    ) {
+      return measureCtx.measureText(ch).width + (settings.letterSpacing || 0);
     }
     return ctx.hspace;
   }
@@ -708,7 +819,7 @@
     }
 
     // Render glyphs
-    const vectorFontPx = Math.round(ctx.vspace * 0.72);
+    const vectorFontPx = opts.vectorFontPx || Math.round(ctx.vspace * 0.72);
     const defaultInk = ctx.ink || "#ffffff";
 
     for (const line of lay.lines) {
@@ -771,12 +882,15 @@
   const api = {
     DEFAULT_CTX: DEFAULT_CTX,
     DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    BUNDLED_TTF_FONTS: BUNDLED_TTF_FONTS,
     COLORS: COLORS,
     stripCodes: stripCodes,
     guessCtx: guessCtx,
     guessFace: guessFace,
     expandSubs: expandSubs,
     loadBitmapFonts: loadBitmapFonts,
+    getVectorFontPx: getVectorFontPx,
+    parseImportedConfig: parseImportedConfig,
     measureAdv: measureAdv,
     formatText: formatText,
     layoutText: layoutText,
