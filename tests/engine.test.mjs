@@ -150,10 +150,18 @@ describe("DRPreviewEngine", () => {
       assert.equal(lay.overflowY, true);
     });
 
-    it("long single unbreakable word triggers overflowX", () => {
+    it("long single unbreakable word wraps mid-word and triggers overflowY", () => {
       const longWord = "* " + "А".repeat(200);
       const runs = engine.formatText(longWord, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
       const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.overflowY, true);
+    });
+
+    it("wide glyphs exceeding pixel limit in chars mode trigger overflowX", () => {
+      const wideLine = "* " + "Щ".repeat(24);
+      const charsSettings = { ...engine.DEFAULT_SETTINGS, wrapMode: "chars", letterSpacing: 6 };
+      const runs = engine.formatText(wideLine, ctxDef, true, charsSettings, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, true, charsSettings, bmFont, mc);
       assert.equal(lay.overflowX, true);
     });
 
@@ -180,13 +188,19 @@ describe("DRPreviewEngine", () => {
       }
     });
 
-    it("word-level wrapping breaks at spaces, not mid-word", () => {
-      const text = "This is a very long line that should wrap at spaces properly";
+    it("word-level wrapping breaks at spaces, not mid-word, with consistent g.line indices", () => {
+      const text = "* What ho^1! That prioress is a real tall glass of water herself...";
       const runs = engine.formatText(text, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
       const lay = engine.layoutText(runs, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
-      // With word-level wrapping, no word should be split mid-character
-      // Just verify overflowX is false for a reasonable-length line with spaces
       assert.equal(lay.overflowX, false, "should not overflow when wrapping at spaces");
+      assert.equal(lay.lines.length, 2, "should wrap onto 2 lines");
+      for (let li = 0; li < lay.lines.length; li++) {
+        for (const g of lay.lines[li].glyphs) {
+          assert.equal(g.line, li, `glyph '${g.ch}' on line ${li} must have g.line === ${li}`);
+        }
+      }
+      const line1Text = lay.lines[1].glyphs.map((g) => g.ch).join("");
+      assert.ok(line1Text.startsWith("glass"), `line 1 should start with 'glass', got '${line1Text}'`);
     });
 
     it("|| indent applied under * ", () => {

@@ -117,26 +117,14 @@
     return null;
   }
 
-  function findInsertionPoint(addBtn) {
+  function findInsertionPoint(addBtn, panelCol) {
+    // Walk up from addBtn to the direct child of panelCol (.col-md-4)
+    // so the preview is inserted as a full-width block ABOVE the button row.
     let node = addBtn;
-    while (node && node.parentElement) {
-      if (node.parentElement.classList.contains("col-md-4") && node.parentElement !== node) {
-        let wrapper = addBtn.parentElement;
-        while (wrapper && wrapper !== node.parentElement) {
-          if (
-            wrapper.classList.contains("d-flex") ||
-            (wrapper.style &&
-              (wrapper.style.display === "flex" || getComputedStyle(wrapper).display === "flex"))
-          ) {
-            return wrapper;
-          }
-          wrapper = wrapper.parentElement;
-        }
-        return addBtn.parentElement;
-      }
+    while (node && node.parentElement && node.parentElement !== panelCol) {
       node = node.parentElement;
     }
-    return null;
+    return node && node.parentElement === panelCol ? node : null;
   }
 
   /* ── Build measure context ─────────────────────────────────── */
@@ -351,7 +339,7 @@
     removeExisting();
 
     const widget = buildWidget(key, text, enText);
-    const insertBefore = findInsertionPoint(addBtn) || addBtn.parentElement;
+    const insertBefore = findInsertionPoint(addBtn, col) || addBtn.parentElement;
     if (insertBefore && insertBefore.parentNode) {
       insertBefore.parentNode.insertBefore(widget, insertBefore);
     } else {

@@ -404,6 +404,21 @@
     let rem = -1; // last space glyph index in current line
     let starIndent = 0;
 
+    const pipeWidth = () => {
+      if (settings.pipeMode === "aster") {
+        return (measureAdv("*", ctx, font, settings, measureCtx) + measureAdv(" ", ctx, font, settings, measureCtx)) / 2;
+      }
+      return ctx.hspace;
+    };
+
+    const applyStarIndent = () => {
+      if (starIndent > 0 && curLine.glyphs.length === 0 && curLine.indent === 0) {
+        curLine.indent = starIndent;
+        wx = x0 + starIndent;
+        curLine.right = wx;
+      }
+    };
+
     const finishLine = () => {
       if (curLine.glyphs.length > 0 || curLine.indent > 0) {
         lines.push(curLine);
@@ -411,21 +426,45 @@
       curLine = { glyphs: [], right: x0, indent: 0 };
       wx = x0;
       rem = -1;
-      aster = false;
+    };
+
+    const wrapCurrentLine = () => {
+      if (rem > 1) {
+        const afterSpace = curLine.glyphs.splice(rem);
+        if (afterSpace.length && afterSpace[0].ch === " ") afterSpace.shift();
+        curLine.right =
+          curLine.glyphs.length > 0
+            ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
+            : x0;
+        finishLine();
+        applyStarIndent();
+        const newLineIdx = lines.length;
+        for (const g of afterSpace) {
+          g.x = wx;
+          g.line = newLineIdx;
+          wx += g.w;
+          curLine.glyphs.push(g);
+          curLine.right = Math.max(curLine.right, g.x + g.w);
+        }
+        rem = -1;
+      } else {
+        finishLine();
+        applyStarIndent();
+      }
     };
 
     for (const run of runs) {
       if (run.kind === "break" || run.kind === "end") {
         finishLine();
         if (run.kind === "end") break;
+        applyStarIndent();
         continue;
       }
 
       if (run.kind === "indent") {
-        if (wx === x0 && starIndent > 0) {
-          curLine.indent = starIndent;
-          wx = x0 + starIndent;
-        }
+        const pw = pipeWidth();
+        wx += pw;
+        curLine.right = Math.max(curLine.right, wx);
         continue;
       }
 
@@ -435,59 +474,19 @@
         const ch = run.text[ci];
         const adv = measureAdv(ch, ctx, font, settings, measureCtx);
 
-        if (ch === "*") aster = true;
+        if (ch === "*" && !aster) {
+          aster = true;
+          starIndent = 2 * pipeWidth();
+        }
         if (ch === " ") rem = curLine.glyphs.length;
 
         // Auto-wrap
-        if (ctx.wrap && wx + adv > limitPx + 0.01) {
-          if (settings.wrapMode === "chars" && wx >= limitPx) {
-            if (rem > 1) {
-              // Break at last space
-              const afterSpace = curLine.glyphs.splice(rem);
-              // Drop the space glyph itself
-              if (afterSpace.length && afterSpace[0].ch === " ") afterSpace.shift();
-              curLine.right =
-                curLine.glyphs.length > 0
-                  ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
-                  : x0;
-              finishLine();
-              // Re-add remaining glyphs on new line
-              for (const g of afterSpace) {
-                g.x = wx;
-                wx += g.w;
-                curLine.glyphs.push(g);
-                curLine.right = Math.max(curLine.right, g.x + g.w);
-              }
-              rem = -1;
-            } else {
-              finishLine();
-            }
-          } else if (settings.wrapMode !== "chars") {
-            // px mode: break at rem if possible
-            if (rem > 1) {
-              const afterSpace = curLine.glyphs.splice(rem);
-              if (afterSpace.length && afterSpace[0].ch === " ") afterSpace.shift();
-              curLine.right =
-                curLine.glyphs.length > 0
-                  ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
-                  : x0;
-              finishLine();
-              for (const g of afterSpace) {
-                g.x = wx;
-                wx += g.w;
-                curLine.glyphs.push(g);
-                curLine.right = Math.max(curLine.right, g.x + g.w);
-              }
-              rem = -1;
-            } else {
-              finishLine();
-            }
-          }
-          // Apply star indent on continuation
-          if (starIndent > 0 && wx === x0) {
-            curLine.indent = starIndent;
-            wx = x0 + starIndent;
-          }
+        const over =
+          settings.wrapMode === "chars"
+            ? curLine.glyphs.length >= (face ? ctx.faceChars : ctx.chars)
+            : wx + adv > limitPx + 0.01;
+        if (ctx.wrap && over) {
+          wrapCurrentLine();
         }
 
         const gx = wx;
@@ -507,27 +506,6 @@
     // Push final line
     if (curLine.glyphs.length > 0 || curLine.indent > 0) {
       lines.push(curLine);
-    }
-
-    // Compute starIndent from first line
-    if (lines.length > 0) {
-      const fg = lines[0].glyphs;
-      if (fg.length >= 2 && fg[0].ch === "*" && fg[1].ch === " ") {
-        const starAdv = measureAdv("*", ctx, font, settings, measureCtx);
-        const spaceAdv = measureAdv(" ", ctx, font, settings, measureCtx);
-        starIndent = starAdv + spaceAdv;
-      }
-    }
-
-    // Apply starIndent to continuation lines
-    for (let i = 1; i < lines.length; i++) {
-      if (lines[i].indent === 0 && starIndent > 0) {
-        lines[i].indent = starIndent;
-        for (const g of lines[i].glyphs) {
-          g.x += starIndent;
-        }
-        lines[i].right += starIndent;
-      }
     }
 
     const lineWidths = lines.map((l) => Math.max(0, Math.round(l.right - x0)));
