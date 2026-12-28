@@ -203,15 +203,16 @@ describe("DRPreviewEngine", () => {
       assert.ok(line1Text.startsWith("glass"), `line 1 should start with 'glass', got '${line1Text}'`);
     });
 
-    it("|| indent applied under * ", () => {
-      const text = "* Hello\nworld";
+    it("|| indent applied under *  with real newline and no leading spaces on wrapped lines", () => {
+      const text = "* Потрясающе, Крис! Тебе вновь удалось достать теневой кристалл!..\nА теперь, давай его сюда, давай его сюда!";
       const runs = engine.formatText(text, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
       const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
-      // First line starts with "* " → starIndent computed
-      if (lay.lines.length >= 2) {
-        // Second line glyphs should be indented
-        const firstGlyphX = lay.lines[1].glyphs[0]?.x;
-        assert.ok(firstGlyphX >= lay.x0 + 1, "second line should be indented under * ");
+      assert.ok(lay.lines.length >= 3, "should have at least 3 lines");
+      for (let i = 1; i < lay.lines.length; i++) {
+        const first = lay.lines[i].glyphs[0];
+        assert.ok(first, `line ${i} should have glyphs`);
+        assert.notEqual(first.ch, " ", `line ${i} must not start with a stray leading space`);
+        assert.equal(first.x, lay.lines[1].glyphs[0].x, `line ${i} should have identical left indent`);
       }
     });
 

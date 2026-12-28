@@ -331,8 +331,8 @@
         continue;
       }
 
-      // Line break &
-      if (ch === "&") {
+      // Line break & or \n
+      if (ch === "&" || ch === "\n") {
         flush();
         runs.push({ text: "", col, kind: "break" });
         i += 1;
@@ -405,7 +405,7 @@
     let starIndent = 0;
 
     const pipeWidth = () => {
-      if (settings.pipeMode === "aster") {
+      if (settings.pipeMode === "aster" || settings.fontMode !== "bitmap") {
         return (measureAdv("*", ctx, font, settings, measureCtx) + measureAdv(" ", ctx, font, settings, measureCtx)) / 2;
       }
       return ctx.hspace;
@@ -478,7 +478,6 @@
           aster = true;
           starIndent = 2 * pipeWidth();
         }
-        if (ch === " ") rem = curLine.glyphs.length;
 
         // Auto-wrap
         const over =
@@ -486,8 +485,16 @@
             ? curLine.glyphs.length >= (face ? ctx.faceChars : ctx.chars)
             : wx + adv > limitPx + 0.01;
         if (ctx.wrap && over) {
+          if (ch === " ") {
+            // Space itself crossed the line limit: wrap and consume the space
+            finishLine();
+            applyStarIndent();
+            continue;
+          }
           wrapCurrentLine();
         }
+
+        if (ch === " ") rem = curLine.glyphs.length;
 
         const gx = wx;
         const gw = adv;
