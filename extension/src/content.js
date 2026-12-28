@@ -18,6 +18,10 @@
   let lastKey = "";
   let ctxOverride = "auto"; // per-string, in-memory only
   let faceOverride = "auto"; // per-string, in-memory only
+  let previewMode = "translation"; // "translation" | "editor" | "variant"
+  let selectedVariantIndex = -1;
+  let selectedVariantText = "";
+  let selectedVariantAuthor = "";
   let debounceTimer = null;
   let mo = null;
   let boundTextarea = null; // track the textarea node we've bound
@@ -102,19 +106,115 @@
     return panelCol.querySelector("button.btn-outline-success");
   }
 
-  function findActiveKey() {
+  function findActiveRow() {
     const rows = document.querySelectorAll('div[id^="str"]');
     for (const row of rows) {
       let bg = row.style.backgroundColor;
       if (bg) bg = bg.replace(/\s+/g, "").toLowerCase();
       if (bg === "rgb(240,240,240)" || bg === "#f0f0f0") {
-        const italic = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
-        if (italic && italic.textContent) {
-          return italic.textContent.trim();
-        }
+        return row;
       }
     }
     return null;
+  }
+
+  function findActiveKey() {
+    const row = findActiveRow();
+    if (!row) return null;
+    const italic = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
+    if (italic && italic.textContent) {
+      return italic.textContent.trim();
+    }
+    return null;
+  }
+
+  function getActiveRowTranslation() {
+    const row = findActiveRow();
+    if (!row) return null;
+    // Right column holds translations; the active/top one has opacity: 1
+    const cols = row.querySelectorAll(":scope > .col");
+    const transCol = cols[cols.length - 1];
+    if (!transCol) return null;
+    const items = transCol.querySelectorAll(".border-top");
+    let fallback = null;
+    for (const item of items) {
+      const textEl = item.querySelector(".text-left.text-break");
+      if (!textEl || !textEl.textContent) continue;
+      const authorEl = item.querySelector(".cutoff");
+      const entry = {
+        text: textEl.textContent,
+        author: authorEl ? authorEl.textContent.trim() : "",
+      };
+      if (!fallback) fallback = entry;
+      if (item.style.opacity === "1" || getComputedStyle(item).opacity === "1") {
+        return entry;
+      }
+    }
+    return fallback;
+  }
+
+  function findVariantCards(panelCol) {
+    const cards = panelCol.querySelectorAll("div.border.rounded.container");
+    const result = [];
+    for (const card of cards) {
+      const textEl = card.querySelector("div[readonly].border.rounded");
+      if (!textEl) continue;
+      let author = "";
+      for (const div of card.querySelectorAll("div")) {
+        if (div.children.length === 0 && div.textContent && div.textContent.trim().startsWith("Автор:")) {
+          author = div.textContent.trim().replace(/^Автор:\s*/, "");
+          break;
+        }
+      }
+      result.push({
+        card,
+        text: textEl.textContent || "",
+        author,
+      });
+    }
+    return result;
+  }
+
+  function syncVariantButtons(panelCol) {
+    const variants = findVariantCards(panelCol);
+    variants.forEach((v, idx) => {
+      // Find the bottom controls row (last direct child div of card)
+      const directDivs = v.card.querySelectorAll(":scope > div");
+      const actionRow = directDivs[directDivs.length - 1];
+      if (!actionRow) return;
+
+      let btn = v.card.querySelector("button[data-dr-preview-btn]");
+      const isActive = previewMode === "variant" && selectedVariantIndex === idx;
+
+      if (!btn) {
+        btn = document.createElement("button");
+        btn.type = "button";
+        btn.setAttribute("data-dr-preview-btn", "1");
+        btn.className = "dr-variant-preview-btn";
+        btn.title = "Показать этот вариант в игровом предпросмотре";
+        actionRow.appendChild(btn);
+      }
+
+      btn.textContent = isActive ? "👁 В превью" : "👁 Превью";
+      btn.classList.toggle("dr-variant-preview-btn-active", isActive);
+      btn.onclick = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        previewMode = "variant";
+        selectedVariantIndex = idx;
+        selectedVariantText = v.text;
+        selectedVariantAuthor = v.author;
+        render();
+        const root = document.getElementById("dr-preview-root");
+        if (root) {
+          const rect = root.getBoundingClientRect();
+          if (rect.top < 0 || rect.bottom > window.innerHeight) {
+            root.scrollIntoView({ behavior: "smooth", block: "nearest" });
+          }
+        }
+      };
+    });
+    return variants;
   }
 
   function findInsertionPoint(addBtn, panelCol) {
@@ -150,7 +250,7 @@
 
   /* ── Widget rendering (in-place update) ────────────────────── */
 
-  function buildWidget(key, text, enText) {
+  function buildWidget(key, text, enText, sourceLabel, hasTranslation) {
     const root = document.createElement("div");
     root.id = "dr-preview-root";
     root.className = "dr-card";
@@ -192,11 +292,44 @@
     typeLabel.className = "dr-type-label";
     typeLabel.textContent = ctxDef.name || ctx;
     title.appendChild(typeLabel);
+
+    if (sourceLabel) {
+      const srcPill = document.createElement("span");
+      srcPill.className = "dr-source-pill";
+      srcPill.textContent = sourceLabel;
+      title.appendChild(srcPill);
+    }
     header.appendChild(title);
 
     // Controls
     const controls = document.createElement("div");
     controls.className = "dr-controls";
+
+    if (previewMode !== "editor") {
+      const toEditorBtn = document.createElement("button");
+      toEditorBtn.type = "button";
+      toEditorBtn.className = "dr-btn dr-btn-text";
+      toEditorBtn.textContent = "Поле ввода";
+      toEditorBtn.title = "Переключиться на текст из поля ввода";
+      toEditorBtn.addEventListener("click", () => {
+        previewMode = "editor";
+        selectedVariantIndex = -1;
+        render();
+      });
+      controls.appendChild(toEditorBtn);
+    } else if (hasTranslation) {
+      const toTransBtn = document.createElement("button");
+      toTransBtn.type = "button";
+      toTransBtn.className = "dr-btn dr-btn-text";
+      toTransBtn.textContent = "Перевод строки";
+      toTransBtn.title = "Показать текущий перевод строки";
+      toTransBtn.addEventListener("click", () => {
+        previewMode = "translation";
+        selectedVariantIndex = -1;
+        render();
+      });
+      controls.appendChild(toTransBtn);
+    }
 
     const ctxSelect = document.createElement("select");
     ctxSelect.className = "dr-select";
@@ -324,21 +457,39 @@
     const key = findActiveKey() || lastKey;
     if (!key) return;
 
-    // Reset overrides BEFORE updating lastKey
+    // Reset overrides & preview mode BEFORE updating lastKey
     if (key !== lastKey) {
       ctxOverride = "auto";
       faceOverride = "auto";
+      previewMode = "translation";
+      selectedVariantIndex = -1;
+      selectedVariantText = "";
+      selectedVariantAuthor = "";
     }
     lastKey = key;
 
     await ensureVectorFont();
 
-    const text = ta.value || "";
+    const variants = syncVariantButtons(col);
+    const activeTrans = getActiveRowTranslation() || (variants.length > 0 ? variants[0] : null);
     const enText = enData[key] || "";
+
+    let text = ta.value || "";
+    let sourceLabel = "Поле ввода";
+
+    if (previewMode === "variant" && selectedVariantIndex >= 0) {
+      const currentV = variants[selectedVariantIndex];
+      text = currentV ? currentV.text : selectedVariantText;
+      const author = (currentV && currentV.author) || selectedVariantAuthor;
+      sourceLabel = `Вариант #${selectedVariantIndex + 1}${author ? " · " + author : ""}`;
+    } else if (previewMode === "translation" && activeTrans && activeTrans.text) {
+      text = activeTrans.text;
+      sourceLabel = `Перевод${activeTrans.author ? " · " + activeTrans.author : ""}`;
+    }
 
     removeExisting();
 
-    const widget = buildWidget(key, text, enText);
+    const widget = buildWidget(key, text, enText, sourceLabel, !!(activeTrans && activeTrans.text));
     const insertBefore = findInsertionPoint(addBtn, col) || addBtn.parentElement;
     if (insertBefore && insertBefore.parentNode) {
       insertBefore.parentNode.insertBefore(widget, insertBefore);
@@ -363,9 +514,19 @@
         // Old listeners will be GC'd with the old node
       }
       boundTextarea = panel.ta;
-      boundTextarea.addEventListener("input", () => debouncedRender(100));
-      boundTextarea.addEventListener("keyup", () => debouncedRender(100));
-      boundTextarea.addEventListener("change", () => debouncedRender(100));
+      boundTextarea.addEventListener("input", () => {
+        previewMode = "editor";
+        selectedVariantIndex = -1;
+        debouncedRender(100);
+      });
+      boundTextarea.addEventListener("keyup", () => {
+        if (previewMode === "editor") debouncedRender(100);
+      });
+      boundTextarea.addEventListener("change", () => {
+        previewMode = "editor";
+        selectedVariantIndex = -1;
+        debouncedRender(100);
+      });
     }
   }
 
@@ -386,7 +547,12 @@
         if (m.addedNodes && m.addedNodes.length > 0) {
           let skip = false;
           for (const n of m.addedNodes) {
-            if (n.nodeType === 1 && (n.id === "dr-preview-root" || n.closest?.("#dr-preview-root"))) {
+            if (
+              n.nodeType === 1 &&
+              (n.id === "dr-preview-root" ||
+                n.hasAttribute?.("data-dr-preview-btn") ||
+                n.closest?.("#dr-preview-root"))
+            ) {
               skip = true;
               break;
             }
@@ -396,7 +562,12 @@
         if (m.removedNodes && m.removedNodes.length > 0) {
           let skip = false;
           for (const n of m.removedNodes) {
-            if (n.nodeType === 1 && (n.id === "dr-preview-root" || n.closest?.("#dr-preview-root"))) {
+            if (
+              n.nodeType === 1 &&
+              (n.id === "dr-preview-root" ||
+                n.hasAttribute?.("data-dr-preview-btn") ||
+                n.closest?.("#dr-preview-root"))
+            ) {
               skip = true;
               break;
             }
