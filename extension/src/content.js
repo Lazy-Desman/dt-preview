@@ -259,22 +259,14 @@
   /* ── Data & storage loading ────────────────────────────────── */
 
   async function fetchExtensionJson(relPath) {
-    const primaryUrl = ext.runtime.getURL(relPath);
-    try {
-      const resp = await fetch(primaryUrl);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${primaryUrl}`);
-      return await resp.json();
-    } catch (err) {
-      if (globalThis.__DR_PREVIEW_EXT__) {
-        const fallbackUrl =
-          "https://raw.githubusercontent.com/Lazy-Desman/dt-preview/main/extension/" +
-          String(relPath || "").replace(/^\/+/, "");
-        const resp = await fetch(fallbackUrl);
-        if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${fallbackUrl}`);
-        return await resp.json();
-      }
-      throw err;
+    const cleanPath = String(relPath || "").replace(/^\/+/, "");
+    if (ext.__inlineJson && ext.__inlineJson[cleanPath] !== undefined) {
+      return ext.__inlineJson[cleanPath];
     }
+    const url = ext.runtime.getURL(cleanPath);
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status} for ${url}`);
+    return await resp.json();
   }
 
   async function loadData() {
@@ -284,11 +276,14 @@
         fetchExtensionJson("data/en.json"),
         fetchExtensionJson("data/subs.json"),
       ]);
-      fontsData = f;
-      enData = e;
-      subsData = s;
+      fontsData = f || {};
+      enData = e || {};
+      subsData = s || {};
     } catch (e) {
       console.warn("[DRPreview] data load error:", e);
+      fontsData = fontsData || {};
+      enData = enData || {};
+      subsData = subsData || {};
     }
   }
 
@@ -389,10 +384,25 @@
 
   /* ── Font loading ──────────────────────────────────────────── */
 
+  function dataUrlToUint8Array(url) {
+    const commaIdx = url.indexOf(",");
+    const base64 = commaIdx >= 0 ? url.slice(commaIdx + 1) : url;
+    const bin = atob(base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return bytes;
+  }
+
   async function loadFontFaceFromUrl(family, url) {
-    const resp = await fetch(url);
-    const buf = await resp.arrayBuffer();
-    const ff = new FontFace(family, buf);
+    let source;
+    if (typeof url === "string" && /^data:[^,]*;base64,/i.test(url)) {
+      source = dataUrlToUint8Array(url);
+    } else {
+      const resp = await fetch(url);
+      if (!resp.ok) throw new Error(`HTTP ${resp.status} for font ${family}`);
+      source = await resp.arrayBuffer();
+    }
+    const ff = new FontFace(family, source);
     await ff.load();
     document.fonts.add(ff);
     return ff;
@@ -629,6 +639,19 @@
     for (const col of document.querySelectorAll(".col-md-4")) {
       const ta = col.querySelector("textarea.form-control");
       if (ta) return { col, ta };
+    }
+    const ta =
+      document.querySelector('textarea.form-control[placeholder*="перевод"]') ||
+      document.querySelector("textarea.form-control");
+    if (ta) {
+      let el = ta.parentElement;
+      while (el && el !== document.body && el !== document.documentElement) {
+        if (el.querySelector("button.btn-outline-success")) {
+          return { col: el, ta };
+        }
+        el = el.parentElement;
+      }
+      if (ta.parentElement) return { col: ta.parentElement, ta };
     }
     return null;
   }
@@ -3005,7 +3028,9 @@
   }
 
   async function render() {
-    if (!fontsData || !enData) return;
+    if (!fontsData) fontsData = {};
+    if (!enData) enData = {};
+    if (!subsData) subsData = {};
     const seq = ++renderSeq;
     checkNavigation();
 

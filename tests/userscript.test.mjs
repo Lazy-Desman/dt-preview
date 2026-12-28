@@ -49,17 +49,38 @@ describe("userscript bundler", () => {
     execFileSync(process.execPath, ["--check", outPath], { stdio: "pipe" });
   });
 
-  it("inlines CSS, DRPreviewEngine, jsDelivr CDN URL, and __DR_PREVIEW_EXT__ localStorage shim", () => {
+  it("inlines CSS, DRPreviewEngine, JSON data, base64 TTF fonts, and __DR_PREVIEW_EXT__ localStorage shim with zero external CDNs", () => {
     assert.ok(content.includes("#dr-preview-root"), "expected inline CSS from content.css");
     assert.ok(content.includes("dr-preview-us-css"), "expected style element id");
     assert.ok(content.includes("DRPreviewEngine"), "expected bundled engine");
     assert.ok(
-      content.includes("cdn.jsdelivr.net/gh/Lazy-Desman/dt-preview@main/extension/"),
-      "expected jsDelivr CDN base URL"
+      !content.includes("cdn.jsdelivr.net"),
+      "should not reference cdn.jsdelivr.net"
     );
     assert.ok(
-      content.includes("raw.githubusercontent.com/Lazy-Desman/dt-preview/main/extension/"),
-      "expected raw.githubusercontent.com fallback URL"
+      !content.includes("raw.githubusercontent.com"),
+      "should not reference raw.githubusercontent.com"
+    );
+    assert.ok(content.includes("INLINE_JSON"), "expected INLINE_JSON map");
+    assert.ok(content.includes('"data/fonts.json"'), "expected embedded data/fonts.json");
+    assert.ok(content.includes('"data/en.json"'), "expected embedded data/en.json");
+    assert.ok(content.includes('"data/subs.json"'), "expected embedded data/subs.json");
+    assert.ok(content.includes("INLINE_ASSETS"), "expected INLINE_ASSETS map");
+    assert.ok(
+      content.includes('"assets/fonts/fnt_mainbig.ttf":"data:font/ttf;base64,'),
+      "expected embedded base64 fnt_mainbig.ttf"
+    );
+    assert.ok(
+      content.includes('"assets/fonts/fnt_main.ttf":"data:font/ttf;base64,'),
+      "expected embedded base64 fnt_main.ttf"
+    );
+    assert.ok(
+      content.includes('"assets/fonts/8bitOperatorPlus-Regular.ttf":"data:font/ttf;base64,'),
+      "expected embedded base64 8bitOperatorPlus-Regular.ttf"
+    );
+    assert.ok(
+      content.includes("__inlineJson: INLINE_JSON"),
+      "expected shim.__inlineJson exposure"
     );
     assert.ok(
       content.includes("globalThis.__DR_PREVIEW_EXT__ = shim"),

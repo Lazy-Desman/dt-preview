@@ -29,6 +29,21 @@ const css = fs.readFileSync(CSS_PATH, "utf8");
 const engineJs = fs.readFileSync(ENGINE_PATH, "utf8");
 const contentJs = fs.readFileSync(CONTENT_PATH, "utf8");
 
+const DATA_FILES = ["fonts.json", "en.json", "subs.json"];
+const inlineJsonObj = {};
+for (const file of DATA_FILES) {
+  const raw = fs.readFileSync(path.join(EXT_DIR, "data", file), "utf8");
+  inlineJsonObj[`data/${file}`] = JSON.parse(raw);
+}
+
+const FONTS_DIR = path.join(EXT_DIR, "assets", "fonts");
+const inlineAssetsObj = {};
+for (const file of fs.readdirSync(FONTS_DIR).sort()) {
+  if (!file.toLowerCase().endsWith(".ttf")) continue;
+  const b64 = fs.readFileSync(path.join(FONTS_DIR, file)).toString("base64");
+  inlineAssetsObj[`assets/fonts/${file}`] = `data:font/ttf;base64,${b64}`;
+}
+
 const header = `// ==UserScript==
 // @name        DELTARUNE Preview — DesmanTranslate
 // @namespace   https://github.com/Lazy-Desman/dt-preview
@@ -66,10 +81,11 @@ const bundle = `${header}
     document.addEventListener("DOMContentLoaded", injectStyles, { once: true });
   }
 
-  // Always install CDN + localStorage shim on __DR_PREVIEW_EXT__ so Safari Userscripts
-  // (which already exposes browser.runtime.getURL for its own extension sandbox) uses our CDN.
+  // Self-contained inline data + base64 fonts + localStorage shim on __DR_PREVIEW_EXT__.
+  // Works with private GitHub repos and offline on iOS Safari Userscripts & Android.
   {
-    const CDN_BASE = "https://cdn.jsdelivr.net/gh/Lazy-Desman/dt-preview@main/extension/";
+    const INLINE_JSON = ${JSON.stringify(inlineJsonObj)};
+    const INLINE_ASSETS = ${JSON.stringify(inlineAssetsObj)};
     const STORAGE_KEY = "dr_preview_us_storage";
     const changeListeners = new Set();
 
@@ -145,9 +161,13 @@ const bundle = `${header}
     };
 
     const shim = {
+      __inlineJson: INLINE_JSON,
       runtime: {
         getURL(relPath) {
-          return CDN_BASE + String(relPath || "").replace(/^\\/+/, "");
+          const cleanPath = String(relPath || "").replace(/^\\/+/, "");
+          return Object.prototype.hasOwnProperty.call(INLINE_ASSETS, cleanPath)
+            ? INLINE_ASSETS[cleanPath]
+            : cleanPath;
         },
       },
       storage: {
