@@ -81,7 +81,7 @@
     wrapMode: "px",
     pipeMode: "hspace",
     letterSpacing: 0,
-    showEnRef: true,
+    showEnRef: false,
     collapsed: false,
   };
 

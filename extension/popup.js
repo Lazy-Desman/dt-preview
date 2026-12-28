@@ -25,6 +25,7 @@
   let settings = { ...engine.DEFAULT_SETTINGS };
   let fontsData = null;
   let bitmapFonts = null;
+  let operatorFontLoaded = false;
 
   /* ── Load ──────────────────────────────────────────────────── */
 
@@ -63,16 +64,23 @@
     }
   }
 
+  async function loadFontFaceFromUrl(family, url) {
+    const resp = await fetch(url);
+    const buf = await resp.arrayBuffer();
+    const ff = new FontFace(family, buf);
+    await ff.load();
+    document.fonts.add(ff);
+  }
+
   async function ensureVectorFont() {
     if (settings.fontMode === "operator") {
-      if (!document.fonts.check('12px "DR8BitOperator", monospace')) {
+      if (!operatorFontLoaded) {
         try {
-          const ff = new FontFace(
+          await loadFontFaceFromUrl(
             "DR8BitOperator",
-            `url(${ext.runtime.getURL("assets/fonts/8bitOperatorPlus-Regular.ttf")})`
+            ext.runtime.getURL("assets/fonts/8bitOperatorPlus-Regular.ttf")
           );
-          await ff.load();
-          document.fonts.add(ff);
+          operatorFontLoaded = true;
         } catch (e) {
           console.warn("[DRPreview] operator font load error:", e);
         }
@@ -81,9 +89,7 @@
     }
     if (settings.fontMode === "custom" && settings.customFontDataUrl) {
       try {
-        const ff = new FontFace("DRCustomFont", `url(${settings.customFontDataUrl})`);
-        await ff.load();
-        document.fonts.add(ff);
+        await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
       } catch (e) {
         console.warn("[DRPreview] custom font load error:", e);
       }

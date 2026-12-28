@@ -14,6 +14,7 @@
   let bitmapFonts = null; // loaded once at init
   let settings = { ...engine.DEFAULT_SETTINGS };
   let vectorFontFamily = null;
+  let operatorFontLoaded = false;
   let customFontLoaded = false;
   let lastKey = "";
   let ctxOverride = "auto"; // per-string, in-memory only
@@ -47,35 +48,40 @@
 
   /* ── Font loading ──────────────────────────────────────────── */
 
+  async function loadFontFaceFromUrl(family, url) {
+    const resp = await fetch(url);
+    const buf = await resp.arrayBuffer();
+    const ff = new FontFace(family, buf);
+    await ff.load();
+    document.fonts.add(ff);
+  }
+
   async function ensureVectorFont() {
     if (settings.fontMode === "operator") {
-      if (!document.fonts.check('12px "DR8BitOperator", monospace')) {
+      if (!operatorFontLoaded) {
         try {
-          const ff = new FontFace(
+          await loadFontFaceFromUrl(
             "DR8BitOperator",
-            `url(${ext.runtime.getURL("assets/fonts/8bitOperatorPlus-Regular.ttf")})`
+            ext.runtime.getURL("assets/fonts/8bitOperatorPlus-Regular.ttf")
           );
-          await ff.load();
-          document.fonts.add(ff);
+          operatorFontLoaded = true;
         } catch (e) {
           console.warn("[DRPreview] operator font load error:", e);
         }
       }
-      vectorFontFamily = "DR8BitOperator";
+      vectorFontFamily = operatorFontLoaded ? "DR8BitOperator" : null;
       return;
     }
     if (settings.fontMode === "custom" && settings.customFontDataUrl) {
       if (!customFontLoaded) {
         try {
-          const ff = new FontFace("DRCustomFont", `url(${settings.customFontDataUrl})`);
-          await ff.load();
-          document.fonts.add(ff);
+          await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
           customFontLoaded = true;
         } catch (e) {
           console.warn("[DRPreview] custom font load error:", e);
         }
       }
-      vectorFontFamily = "DRCustomFont";
+      vectorFontFamily = customFontLoaded ? "DRCustomFont" : null;
       return;
     }
     vectorFontFamily = null;
@@ -404,37 +410,16 @@
     canvasWrap.appendChild(canvas);
     root.appendChild(canvasWrap);
 
-    // Footer
-    const footer = document.createElement("div");
-    footer.className = "dr-footer";
-
-    const keyEl = document.createElement("div");
-    keyEl.className = "dr-key";
-    keyEl.textContent = key || "(нет ключа)";
-    keyEl.title = key || "";
-    footer.appendChild(keyEl);
-
-    const metrics = document.createElement("div");
-    metrics.className = "dr-metrics";
-    const widthsStr = lay.lineWidths.length ? lay.lineWidths.join(", ") : "0";
-    if (ctxDef.wrap) {
-      metrics.textContent =
-        `Лимит: ${Math.round(lay.innerLimitPx)} px${face ? " (портрет)" : ""} · ` +
-        `Строк: ${lay.lines.length}/${ctxDef.lines} · ` +
-        `Ширины: ${widthsStr} px`;
-    } else {
-      metrics.textContent = `Ручной перенос · Ширины: ${widthsStr} px`;
-    }
-    footer.appendChild(metrics);
-
-    if (settings.showEnRef && enText) {
+    if (settings.showEnRef && enText && !settings.collapsed) {
+      const footer = document.createElement("div");
+      footer.className = "dr-footer";
       const enRef = document.createElement("div");
       enRef.className = "dr-enref";
       enRef.textContent = "EN: " + enText;
       footer.appendChild(enRef);
+      root.appendChild(footer);
     }
 
-    root.appendChild(footer);
     return root;
   }
 
