@@ -1,0 +1,69 @@
+name: Release
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-latest
+  cancel-in-progress: true
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run verification checks
+        run: |
+          node --test tests/engine.test.mjs
+          node --check extension/src/engine.js
+          node --check extension/src/content.js
+          node --check extension/popup.js
+
+      - name: Package extension archives
+        run: |
+          rm -f dt-preview-firefox.zip dt-preview-chrome.zip
+          (cd extension && zip -r -q ../dt-preview-firefox.zip . -x "*.DS_Store" -x "*__MACOSX*")
+          tmp_dir=$(mktemp -d)
+          cp -R extension "$tmp_dir/dt-preview"
+          (cd "$tmp_dir" && zip -r -q "$OLDPWD/dt-preview-chrome.zip" dt-preview -x "*.DS_Store" -x "*__MACOSX*")
+          rm -rf "$tmp_dir"
+
+      - name: Publish rolling release (latest)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT_SHA=$(git rev-parse --short HEAD)
+          COMMIT_DATE=$(git show -s --format=%ci HEAD)
+          COMMIT_SUBJECT=$(git show -s --format=%s HEAD)
+          NOTES=$(cat <<EOF
+          Rolling build from \`main\`.
+
+          - **Commit:** \`${SHORT_SHA}\`
+          - **Date:** ${COMMIT_DATE}
+          - **Subject:** ${COMMIT_SUBJECT}
+
+          ### Downloads
+          - \`dt-preview-chrome.zip\` — unzip and load the \`dt-preview\` folder in \`chrome://extensions\` (Chrome / Edge / Yandex).
+          - \`dt-preview-firefox.zip\` — archive root contains \`manifest.json\` (Firefox AMO signing / \`web-ext\`).
+          EOF
+          )
+
+          if ! gh release view latest >/dev/null 2>&1; then
+            gh release create latest dt-preview-firefox.zip dt-preview-chrome.zip \
+              --target "$GITHUB_SHA" \
+              --title "DELTARUNE Preview (Latest)" \
+              --notes "$NOTES"
+          else
+            git tag -f latest
+            git push -f origin latest
+            gh release upload latest dt-preview-firefox.zip dt-preview-chrome.zip --clobber
+            gh release edit latest --title "DELTARUNE Preview (Latest)" --notes "$NOTES"
+          fi
