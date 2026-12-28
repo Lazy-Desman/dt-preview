@@ -370,3 +370,232 @@
   align-items: center;
   margin-left: 4px;
 }
+
+/* ── Mobile responsiveness (Android & iOS Safari) ───────────── */
+
+@media (max-width: 992px) {
+  #dr-settings-page {
+    margin: 20px 5%;
+  }
+}
+
+@media (max-width: 768px) {
+  /* Full-width comfortable settings page */
+  #dr-settings-page {
+    margin: 12px;
+    padding: 12px 14px;
+    max-width: calc(100% - 24px);
+    box-sizing: border-box;
+  }
+
+  #dr-settings-page .row {
+    flex-direction: column;
+    gap: 6px;
+    margin-left: 0;
+    margin-right: 0;
+  }
+
+  #dr-settings-page .row > [class*="col-"] {
+    width: 100%;
+    max-width: 100%;
+    padding-left: 0;
+    padding-right: 0;
+  }
+
+  #dr-settings-page .form-label,
+  #dr-settings-page .col-form-label {
+    padding-top: 0;
+    padding-bottom: 0;
+  }
+
+  #dr-settings-page .form-control,
+  #dr-settings-page .form-select {
+    width: 100%;
+    max-width: 100%;
+    min-height: 38px;
+    font-size: 16px;
+    box-sizing: border-box;
+  }
+
+  #dr-settings-page .dr-sp-btn-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  #dr-settings-page .dr-sp-btn-row .btn {
+    width: 100%;
+    min-height: 38px;
+  }
+
+  #dr-settings-page .dr-sp-font-row {
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  #dr-settings-page .dr-sp-font-name {
+    flex: 1 1 160px;
+    min-width: 0;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  #dr-settings-page .dr-sp-font-row .btn {
+    min-height: 38px;
+    flex-shrink: 0;
+  }
+
+  /* Preview card */
+  #dr-preview-root {
+    margin: 6px 0;
+  }
+
+  #dr-preview-root.dr-card {
+    padding: 6px 8px;
+  }
+
+  #dr-preview-root .dr-preview-canvas {
+    width: 100%;
+    height: auto;
+  }
+
+  #dr-preview-root .dr-bottom-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+  }
+
+  #dr-preview-root .dr-status {
+    white-space: normal;
+  }
+
+  #dr-preview-root .dr-controls {
+    margin-left: 0;
+    width: 100%;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  #dr-preview-root select.dr-select {
+    max-width: 100%;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-size: 13px;
+    padding: 4px 6px;
+    min-height: 34px;
+  }
+
+  #dr-preview-root button.dr-btn {
+    min-height: 34px;
+    min-width: 34px;
+    padding: 4px 8px;
+  }
+
+  /* Variant "Предпросмотр" button */
+  .dr-variant-preview-btn {
+    margin-left: 4px;
+    margin-top: 4px;
+    padding: 0.375rem 0.65rem;
+    font-size: 0.9rem;
+    max-width: 100%;
+    white-space: normal;
+  }
+
+  /* Settings button next to DT's cog */
+  [data-dr-settings-btn] {
+    margin-right: 6px;
+    padding: 0.375rem 0.65rem;
+  }
+
+  /* Filter dropdown */
+  [data-dr-filter-panel="1"] .dr-filter-row-yellow {
+    flex-wrap: wrap;
+  }
+
+  [data-dr-filter-panel="1"] .dr-filter-yellow-text {
+    white-space: normal;
+  }
+
+  [data-dr-filter-panel="1"] .dr-filter-yellow-select {
+    min-width: 0;
+    font-size: 14px;
+  }
+
+  /* Pagination */
+  #dr-section-pagination {
+    display: flex;
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  #dr-section-pagination .pagination {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  /* Filtered list rows */
+  #dr-section-filter-list .dr-filtered-row {
+    flex-wrap: wrap;
+  }
+
+  #dr-section-filter-list .dr-filtered-row > .col:nth-child(1) {
+    max-width: 36px !important;
+    flex: 0 0 32px;
+  }
+
+  #dr-section-filter-list .dr-filtered-row > .col:nth-child(2) {
+    min-width: 0 !important;
+    flex: 1 1 calc(100% - 36px);
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  #dr-section-filter-list .dr-filtered-row > .col:nth-child(3) {
+    min-width: 0;
+    flex: 1 1 100%;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  #dr-section-filter-list .dr-filtered-row .border-end {
+    border-right: none !important;
+  }
+
+  #dr-section-filter-list .dr-filtered-row .hstack {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  #dr-section-filter-list .dr-row-overflow-badge {
+    margin-left: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  #dr-settings-page {
+    margin: 8px;
+    padding: 10px 12px;
+    max-width: calc(100% - 16px);
+  }
+
+  #dr-preview-root .dr-controls {
+    gap: 4px;
+  }
+
+  #dr-preview-root select.dr-select {
+    flex: 1 1 calc(50% - 6px);
+    font-size: 13px;
+  }
+
+  .dr-variant-preview-btn {
+    margin-left: 0;
+    margin-top: 4px;
+  }
+
+  [data-dr-settings-btn] {
+    margin-right: 6px;
+    padding: 0.3rem 0.55rem;
+    font-size: 0.9rem;
+  }
+}

@@ -23,18 +23,20 @@ jobs:
       - name: Run verification checks
         run: |
           node --test tests/engine.test.mjs
+          node --test tests/userscript.test.mjs
           node --check extension/src/engine.js
           node --check extension/src/content.js
           node --check extension/popup.js
 
       - name: Package extension archives
         run: |
-          rm -f dt-preview-firefox.zip dt-preview-chrome.zip
+          rm -f dt-preview-firefox.zip dt-preview-chrome.zip dt-preview.user.js
           (cd extension && zip -r -q ../dt-preview-firefox.zip . -x "*.DS_Store" -x "*__MACOSX*")
           tmp_dir=$(mktemp -d)
           cp -R extension "$tmp_dir/dt-preview"
           (cd "$tmp_dir" && zip -r -q "$OLDPWD/dt-preview-chrome.zip" dt-preview -x "*.DS_Store" -x "*__MACOSX*")
           rm -rf "$tmp_dir"
+          node scripts/build-userscript.mjs dt-preview.user.js && node --check dt-preview.user.js
 
       - name: Publish rolling release (latest)
         env:
@@ -49,13 +51,13 @@ jobs:
           )
 
           if ! gh release view latest >/dev/null 2>&1; then
-            gh release create latest dt-preview-firefox.zip dt-preview-chrome.zip \
+            gh release create latest dt-preview-firefox.zip dt-preview-chrome.zip dt-preview.user.js \
               --target "$GITHUB_SHA" \
               --title "DELTARUNE Preview" \
               --notes "$NOTES"
           else
             git tag -f latest
             git push -f origin latest
-            gh release upload latest dt-preview-firefox.zip dt-preview-chrome.zip --clobber
+            gh release upload latest dt-preview-firefox.zip dt-preview-chrome.zip dt-preview.user.js --clobber
             gh release edit latest --title "DELTARUNE Preview" --notes "$NOTES"
           fi

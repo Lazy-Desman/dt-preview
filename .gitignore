@@ -2,3 +2,4 @@ node_modules/
 .DS_Store
 *.xpi
 *.zip
+dt-preview.user.js
