@@ -147,6 +147,17 @@
     b: "#86a7ff",
   };
 
+  const RAINBOW_COLORS = ["#ff6b6b", "#ffa94d", "#ffe066", "#69db7c", "#4dabf7", "#b197fc"];
+
+  const COMICSANS_MONO_ADJ = {
+    w: 2,
+    m: 3,
+    i: -2,
+    l: -2,
+    s: -1,
+    j: -1,
+  };
+
   // Fallback advance widths for Russian punctuation missing from fonts.json
   // (calibrated to DeltaruneRus/lang/fonts/*.ttf).
   const MISSING_PUNCT_ADV = {
@@ -400,26 +411,37 @@
 
   /* ── Measurement ───────────────────────────────────────────── */
 
+  function isComicSansFont(ctx, font, measureCtx) {
+    if (ctx && ctx.font === "fnt_comicsans") return true;
+    if (font && (font.name === "fnt_comicsans" || /comicsans/i.test(font.name))) return true;
+    if (measureCtx && measureCtx.fontFamily === "fnt_comicsans") return true;
+    return false;
+  }
+
   function measureAdv(ch, ctx, font, settings, measureCtx) {
     if (ch === "\t" || ch === " " || ch === "*") return ctx.hspace;
+    const monoAdj =
+      settings.wrapMode === "chars" && isComicSansFont(ctx, font, measureCtx)
+        ? COMICSANS_MONO_ADJ[ch] || 0
+        : 0;
     if (settings.fontMode === "bitmap" && font) {
       const code = ch.charCodeAt(0);
       const g = font.glyphs.get(code);
-      if (g) return g.shift + (settings.letterSpacing || 0);
+      if (g) return g.shift + (settings.letterSpacing || 0) + monoAdj;
       const punct = MISSING_PUNCT_ADV[code];
       if (punct && punct[ctx.font] != null) {
-        return punct[ctx.font] + (settings.letterSpacing || 0);
+        return punct[ctx.font] + (settings.letterSpacing || 0) + monoAdj;
       }
-      return ctx.hspace;
+      return ctx.hspace + monoAdj;
     }
     if (
       measureCtx &&
       measureCtx.fontFamily &&
       (!font || settings.fontMode === "operator" || settings.fontMode === "custom")
     ) {
-      return measureCtx.measureText(ch).width + (settings.letterSpacing || 0);
+      return measureCtx.measureText(ch).width + (settings.letterSpacing || 0) + monoAdj;
     }
-    return ctx.hspace;
+    return ctx.hspace + monoAdj;
   }
 
   /* ── Formatting (3-char control codes) ─────────────────────── */
@@ -430,12 +452,13 @@
 
     let i = 0;
     let col = null;
+    let rainbow = false;
     let drawAster = true;
     let buf = "";
 
     const flush = () => {
       if (buf) {
-        runs.push({ text: buf, col, kind: "text" });
+        runs.push({ text: buf, col, rainbow, kind: "text" });
         buf = "";
       }
     };
@@ -470,12 +493,29 @@
           const param = text[i + 2];
 
           if (codeType === "c") {
-            if (param === "0" || param === "Z") {
+            if (param === "Z") {
+              rainbow = true;
               col = null;
-            } else if (COLORS[param]) {
-              col = COLORS[param];
+            } else if (param === "0") {
+              rainbow = false;
+              col = null;
+            } else {
+              rainbow = false;
+              if (COLORS[param]) col = COLORS[param];
             }
-            runs.push({ text: "", col, kind: "ctrl", code });
+            runs.push({ text: "", col, rainbow, kind: "ctrl", code });
+            i += 3;
+            continue;
+          }
+
+          if (codeType === "F") {
+            runs.push({ text: "", col, rainbow, kind: "face", hasFace: param !== "0", code });
+            i += 3;
+            continue;
+          }
+
+          if (codeType === "a" && (param === "c" || param === "l" || param === "r")) {
+            runs.push({ text: "", col, rainbow, kind: "align", align: param, code });
             i += 3;
             continue;
           }
@@ -486,14 +526,13 @@
             while (i + 3 + tabs < text.length && text[i + 3 + tabs] === "\t") {
               tabs += 1;
             }
-            runs.push({ text: "", col, kind: "ctrl", code, drawAster: false, widePrefTabs: tabs });
+            runs.push({ text: "", col, rainbow, kind: "ctrl", code, drawAster: false, widePrefTabs: tabs });
             i += 3;
             continue;
           }
 
           if (
             codeType === "E" ||
-            codeType === "F" ||
             codeType === "V" ||
             codeType === "T" ||
             codeType === "M" ||
@@ -504,7 +543,7 @@
             codeType === "I" ||
             codeType === "O"
           ) {
-            runs.push({ text: "", col, kind: "ctrl", code });
+            runs.push({ text: "", col, rainbow, kind: "ctrl", code });
             i += 3;
             continue;
           }
@@ -596,21 +635,22 @@
   /* ── Layout (word-level wrapping, || indent, x0) ──────────── */
 
   function layoutText(runs, ctx, face, settings, font, measureCtx) {
-    const hasFace = !!(face && ctx.faceX > 0);
-    const x0 = hasFace && ctx.wrap ? ctx.faceX : 0;
-    const limitPx = ctx.wrap
+    let hasFace = !!(face && ctx.faceX > 0);
+    let x0 = hasFace && ctx.wrap ? ctx.faceX : 0;
+    let limitPx = ctx.wrap
       ? hasFace
         ? ctx.faceX + ctx.faceChars * ctx.hspace
         : ctx.chars * ctx.hspace
       : Infinity;
-    const innerLimitPx = ctx.wrap
+    let innerLimitPx = ctx.wrap
       ? hasFace
         ? ctx.faceChars * ctx.hspace
         : ctx.chars * ctx.hspace
       : 0;
 
     const lines = [];
-    let curLine = { glyphs: [], right: x0, indent: 0 };
+    let align = "l";
+    let curLine = { glyphs: [], right: x0, indent: 0, align, x0, limitPx };
     let wx = x0;
     let aster = false;
     let drawAster = true;
@@ -619,6 +659,7 @@
     let starIndent = 0;
     let widePrefTabs = 0;
     let lastBreakManual = false;
+    let rainbowIdx = 0;
 
     const pipeWidth = () => {
       if (settings.fontMode === "bitmap" || settings.pipeMode === "hspace") {
@@ -644,7 +685,7 @@
       if (curLine.glyphs.length > 0 || curLine.indent > 0) {
         lines.push(curLine);
       }
-      curLine = { glyphs: [], right: x0, indent: 0 };
+      curLine = { glyphs: [], right: x0, indent: 0, align, x0, limitPx };
       wx = x0;
       prevCh = "";
       rem = -1;
@@ -658,7 +699,7 @@
         curLine.right =
           curLine.glyphs.length > 0
             ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
-            : x0;
+            : curLine.x0;
         finishLine();
         applyLineIndent(true);
         const newLineIdx = lines.length;
@@ -682,6 +723,36 @@
         finishLine();
         lastBreakManual = run.kind === "break";
         if (run.kind === "end") break;
+        continue;
+      }
+
+      if (run.kind === "face") {
+        if (ctx.faceX > 0) {
+          hasFace = run.hasFace;
+          x0 = hasFace && ctx.wrap ? ctx.faceX : 0;
+          limitPx = ctx.wrap
+            ? hasFace
+              ? ctx.faceX + ctx.faceChars * ctx.hspace
+              : ctx.chars * ctx.hspace
+            : Infinity;
+          innerLimitPx = ctx.wrap
+            ? hasFace
+              ? ctx.faceChars * ctx.hspace
+              : ctx.chars * ctx.hspace
+            : 0;
+          if (curLine.glyphs.length === 0) {
+            wx = x0;
+            curLine.right = x0;
+            curLine.x0 = x0;
+            curLine.limitPx = limitPx;
+          }
+        }
+        continue;
+      }
+
+      if (run.kind === "align") {
+        align = run.align;
+        curLine.align = align;
         continue;
       }
 
@@ -710,7 +781,7 @@
           (aster || widePrefTabs > 0) &&
           ch !== "*"
         ) {
-          const includeWidePref = !lastBreakManual || ch !== "\t";
+          const includeWidePref = !lastBreakManual;
           applyLineIndent(includeWidePref);
           lastBreakManual = false;
         }
@@ -756,11 +827,20 @@
 
         const gx = wx + kern;
         const gw = adv;
+        const isRainbow = !!run.rainbow;
+        let glyphCol = run.col;
+        if (isRainbow) {
+          glyphCol =
+            displayCh !== " " && displayCh !== "\t"
+              ? RAINBOW_COLORS[rainbowIdx++ % RAINBOW_COLORS.length]
+              : null;
+        }
         curLine.glyphs.push({
           ch: displayCh,
           x: gx,
           w: gw,
-          col: run.col,
+          col: glyphCol,
+          rainbow: isRainbow,
           line: lines.length,
         });
         wx = gx + adv;
@@ -774,10 +854,10 @@
       lines.push(curLine);
     }
 
-    const lineWidths = lines.map((l) => Math.max(0, Math.round(l.right - x0)));
+    const lineWidths = lines.map((l) => Math.max(0, Math.round(l.right - (l.x0 != null ? l.x0 : x0))));
 
     const overflowY = ctx.wrap && lines.length > ctx.lines;
-    const overflowX = ctx.wrap && lines.some((l) => l.right > limitPx + 0.5);
+    const overflowX = ctx.wrap && lines.some((l) => l.right > (l.limitPx != null ? l.limitPx : limitPx) + 0.5);
 
     return {
       lines: lines,
@@ -862,12 +942,36 @@
     // Render glyphs
     const vectorFontPx = opts.vectorFontPx || Math.round(ctx.vspace * 0.72);
     const defaultInk = ctx.ink || "#ffffff";
+    let rainbowDrawIdx = 0;
 
     for (const line of lay.lines) {
+      let alignOffset = 0;
+      if (line.align === "c" || line.align === "r") {
+        const lineX0 = line.x0 != null ? line.x0 : lay.x0;
+        const areaRight = ctx.wrap
+          ? line.limitPx != null
+            ? line.limitPx
+            : lay.limitPx
+          : innerW;
+        const areaW = Math.max(0, areaRight - lineX0);
+        const lineW = Math.max(0, line.right - lineX0);
+        const slack = Math.max(0, areaW - lineW);
+        alignOffset = line.align === "c" ? Math.floor(slack / 2) : slack;
+      }
+
       for (const q of line.glyphs) {
+        const lineLimit = line.limitPx != null ? line.limitPx : lay.limitPx;
         const isOverflow =
-          ctx.wrap && (q.line >= ctx.lines || q.x + q.w > lay.limitPx + 0.5);
-        const col = isOverflow ? "#ff5a4e" : q.col || defaultInk;
+          ctx.wrap && (q.line >= ctx.lines || q.x + q.w > lineLimit + 0.5);
+        const col = isOverflow
+          ? "#ff5a4e"
+          : q.rainbow
+            ? q.col ||
+              (q.ch !== " " && q.ch !== "\t"
+                ? RAINBOW_COLORS[rainbowDrawIdx++ % RAINBOW_COLORS.length]
+                : defaultInk)
+            : q.col || defaultInk;
+        const drawX = pad + q.x + alignOffset;
 
         if (bitmapFont) {
           const code = q.ch.charCodeAt(0);
@@ -892,7 +996,7 @@
               glyph.y,
               glyph.w,
               glyph.h,
-              pad + q.x + (glyph.offset || 0),
+              drawX + (glyph.offset || 0),
               pad + q.line * ctx.vspace,
               glyph.w,
               glyph.h
@@ -901,18 +1005,18 @@
             g.font = `${vectorFontPx}px monospace`;
             g.textBaseline = "top";
             g.fillStyle = col;
-            g.fillText(q.ch, pad + q.x, pad + q.line * ctx.vspace);
+            g.fillText(q.ch, drawX, pad + q.line * ctx.vspace);
           }
         } else if (vectorFontFamily) {
           g.font = `${vectorFontPx}px "${vectorFontFamily}", monospace`;
           g.textBaseline = "top";
           g.fillStyle = col;
-          g.fillText(q.ch, pad + q.x, pad + q.line * ctx.vspace);
+          g.fillText(q.ch, drawX, pad + q.line * ctx.vspace);
         } else {
           g.font = `${vectorFontPx}px monospace`;
           g.textBaseline = "top";
           g.fillStyle = col;
-          g.fillText(q.ch, pad + q.x, pad + q.line * ctx.vspace);
+          g.fillText(q.ch, drawX, pad + q.line * ctx.vspace);
         }
       }
     }

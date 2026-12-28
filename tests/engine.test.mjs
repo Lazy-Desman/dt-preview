@@ -443,19 +443,87 @@ describe("DRPreviewEngine", () => {
         assert.equal(first.x, ruL0.x, `RU line ${li} ('${first.ch}') aligns with line 0 '${ruL0.ch}'`);
       }
 
-      // 3. Explicit & without leading \t after \m4\t\t* indents by widePrefTabs + starIndent
+      // 3. Explicit & without leading \t after \m4\t\t* does NOT add widePrefTabs (auto-wrap only)
       const manualRuns = engine.formatText("\\m4\t\t* One&Two", ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
       const manualLay = engine.layoutText(manualRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
       assert.equal(manualLay.lines.length, 2);
-      assert.equal(firstVisible(manualLay.lines[1]).x, 4 * ctxDef.hspace);
+      assert.equal(firstVisible(manualLay.lines[1]).x, 2 * ctxDef.hspace);
 
-      // 4. 1-tab wide_pref (\m2\t* ...) indents continuation lines by 1*hspace + 2*hspace = 3*hspace
+      // 4. 1-tab wide_pref (\m2\t* ...) auto-wrap indents continuation lines by 1*hspace + 2*hspace = 3*hspace
       const oneTab = "\\m2\t* " + "word ".repeat(10);
       const oneRuns = engine.formatText(oneTab, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
       const oneLay = engine.layoutText(oneRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
       assert.ok(oneLay.lines.length >= 2);
       assert.equal(firstVisible(oneLay.lines[1]).x, firstVisible(oneLay.lines[0]).x);
       assert.equal(firstVisible(oneLay.lines[1]).x, 3 * ctxDef.hspace);
+    });
+
+    it("mid-string \\F0 / \\F1 / \\F◘ dynamically toggle x0 and limitPx", () => {
+      // Starting with face=true, \F0 switches to full width (x0=0, limitPx=chars*hspace)
+      const offRuns = engine.formatText("* Hi&\\F0Full width", ctxDef, true, BITMAP_SETTINGS, bmFont, mc);
+      const offLay = engine.layoutText(offRuns, ctxDef, true, BITMAP_SETTINGS, bmFont, mc);
+      assert.equal(offLay.lines.length, 2);
+      assert.equal(offLay.lines[0].x0, ctxDef.faceX);
+      assert.equal(offLay.lines[0].limitPx, ctxDef.faceX + ctxDef.faceChars * ctxDef.hspace);
+      assert.equal(offLay.lines[1].x0, 0);
+      assert.equal(offLay.lines[1].limitPx, ctxDef.chars * ctxDef.hspace);
+      assert.equal(offLay.lines[1].glyphs[0].x, 2 * ctxDef.hspace);
+
+      // Starting with face=false, \F1 and Ch5 \F◘ enable face indent and limitPx
+      for (const code of ["\\F1", "\\F◘"]) {
+        const onRuns = engine.formatText(`${code}* Face on`, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+        const onLay = engine.layoutText(onRuns, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+        assert.equal(onLay.x0, ctxDef.faceX, `${code} should set x0 to faceX`);
+        assert.equal(onLay.limitPx, ctxDef.faceX + ctxDef.faceChars * ctxDef.hspace, `${code} should set face limitPx`);
+        assert.equal(onLay.lines[0].glyphs[0].x, ctxDef.faceX, `${code} first glyph starts at faceX`);
+      }
+    });
+
+    it("\\cZ enables rainbow colors cycling across visible glyphs and \\c0 resets it", () => {
+      const runs = engine.formatText("\\cZABCDEF\\c0G", ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const glyphs = lay.lines[0].glyphs;
+      assert.equal(glyphs.length, 7);
+      const expected = ["#ff6b6b", "#ffa94d", "#ffe066", "#69db7c", "#4dabf7", "#b197fc"];
+      for (let i = 0; i < 6; i++) {
+        assert.equal(glyphs[i].rainbow, true, `glyph ${glyphs[i].ch} should have rainbow=true`);
+        assert.equal(glyphs[i].col, expected[i], `glyph ${glyphs[i].ch} should get palette color ${expected[i]}`);
+      }
+      assert.equal(glyphs[6].rainbow, false, "\\c0 should reset rainbow to false");
+      assert.equal(glyphs[6].col, null, "\\c0 should reset col to null");
+    });
+
+    it("\\ac / \\ar / \\al set line.align in layoutText", () => {
+      const runs = engine.formatText("\\acCentered&\\arRight&\\alLeft", ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, false, BITMAP_SETTINGS, bmFont, mc);
+      assert.equal(lay.lines.length, 3);
+      assert.equal(lay.lines[0].align, "c");
+      assert.equal(lay.lines[1].align, "r");
+      assert.equal(lay.lines[2].align, "l");
+    });
+
+    it("comicsans monospace adjustments apply in chars mode only", () => {
+      const comicCtx = { ...engine.DEFAULT_CTX.lw, font: "fnt_comicsans" };
+      const base = comicCtx.hspace;
+      const charsSettings = { ...engine.DEFAULT_SETTINGS, wrapMode: "chars" };
+      const pxSettings = { ...engine.DEFAULT_SETTINGS, wrapMode: "px" };
+      const expected = { w: 2, m: 3, i: -2, l: -2, s: -1, j: -1, a: 0 };
+
+      for (const [ch, delta] of Object.entries(expected)) {
+        assert.equal(
+          engine.measureAdv(ch, comicCtx, null, charsSettings, mc),
+          base + delta,
+          `comicsans chars mode '${ch}' should adjust by ${delta}`
+        );
+        assert.equal(
+          engine.measureAdv(ch, comicCtx, null, pxSettings, mc),
+          base,
+          `comicsans px mode '${ch}' should not apply mono adjustment`
+        );
+      }
+
+      // Also verify non-comicsans font is unaffected in chars mode
+      assert.equal(engine.measureAdv("w", engine.DEFAULT_CTX.lw, null, charsSettings, mc), base);
     });
 
     it("/ and % end markers stop layout when !ctx.hashNewline, kept in ui", () => {
