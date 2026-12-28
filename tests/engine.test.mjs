@@ -138,6 +138,25 @@ describe("DRPreviewEngine", () => {
         assert.equal(lay.overflowX, false, `${label}: overflowX should be false`);
       }
     });
+
+    it("strips sp_/spm_ prefix, matches battle/encountersetup, and uses shop_music for obj_shop_ch2_music", () => {
+      assert.equal(engine.guessCtx("sp_obj_shop1_slash_Draw_0_gml_483_0", "* Hi", "* Hi"), "shop");
+      assert.equal(engine.guessCtx("spm_obj_shop1_slash_Draw_0_gml_483_0", "* Hi", "* Hi"), "shop");
+      assert.equal(engine.guessCtx("sp_scr_encountersetup_slash_scr_encountersetup_gml_1_0", "* Go", "* Go"), "battle");
+      assert.equal(engine.guessCtx("obj_baseenemy_slash_Step_0_gml_10_0", "* Attack", "* Attack"), "battle");
+      assert.equal(engine.guessCtx("obj_plat_enm_orange_miniboss_slash_Step_0_gml_1_0", "* Roar", "* Roar"), "battle");
+
+      const musicKey = "obj_shop_ch2_music_slash_Draw_0_gml_168_0";
+      const musicEn = enData[musicKey] || "* Line1&* Line2&* Line3&* Line4&* Line5/";
+      const ctxKey = engine.guessCtx(musicKey, musicEn, musicEn);
+      assert.equal(ctxKey, "shop_music");
+      const ctxDef = engine.DEFAULT_CTX[ctxKey];
+      const bmFont = makeBitmapFont(fontsData, ctxDef.font);
+      const runs = engine.formatText(musicEn, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, makeMeasureCtx());
+      const lay = engine.layoutText(runs, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, makeMeasureCtx());
+      assert.equal(lay.overflowY, false, `shop_music 5-line EN should not overflow (lines=${lay.lineCount})`);
+      assert.equal(lay.overflowX, false);
+    });
   });
 
   describe("expandSubs", () => {
@@ -297,6 +316,29 @@ describe("DRPreviewEngine", () => {
       }
     });
 
+    it("multi-bullet * Line 1&* Line 2 does NOT double-indent the second *", () => {
+      const text = "* Line 1&* Line 2";
+      const runs = engine.formatText(text, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.lines.length, 2);
+      assert.equal(lay.lines[0].indent, 0);
+      assert.equal(lay.lines[1].indent, 0, "second bullet must not be indented");
+      assert.equal(lay.lines[0].glyphs[0].ch, "*");
+      assert.equal(lay.lines[1].glyphs[0].ch, "*");
+      assert.equal(lay.lines[1].glyphs[0].x, lay.lines[0].glyphs[0].x);
+    });
+
+    it("Ch3 Tenna {I:...} / {S:...} produce zero visible text and \\# emits literal #", () => {
+      const text = "* Hi{I:spr_funnytext_star2}{S:snd_audience_aww} \\#1";
+      const runs = engine.formatText(text, engine.DEFAULT_CTX.ui, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const renderedText = runs.filter((r) => r.kind === "text").map((r) => r.text).join("");
+      assert.equal(renderedText, "* Hi #1");
+      assert.deepEqual(
+        runs.filter((r) => r.kind === "ctrl").map((r) => r.code),
+        ["{I:spr_funnytext_star2}", "{S:snd_audience_aww}"]
+      );
+    });
+
     it("face === true starts glyphs at x === ctx.faceX", () => {
       const text = "* Kris...";
       const runs = engine.formatText(text, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
@@ -333,6 +375,25 @@ describe("DRPreviewEngine", () => {
       assert.equal(engine.measureAdv(" ", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
       assert.equal(engine.measureAdv("*", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
       assert.equal(engine.measureAdv("\u2603", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
+    });
+
+    it("measureAdv returns calibrated widths for missing Russian punctuation", () => {
+      const big = makeBitmapFont(fontsData, "fnt_mainbig");
+      const main = makeBitmapFont(fontsData, "fnt_main");
+      const dot = makeBitmapFont(fontsData, "fnt_dotumche");
+
+      assert.equal(engine.measureAdv("«", engine.DEFAULT_CTX.dw, big, engine.DEFAULT_SETTINGS, null), 16);
+      assert.equal(engine.measureAdv("»", engine.DEFAULT_CTX.dw, big, engine.DEFAULT_SETTINGS, null), 16);
+      assert.equal(engine.measureAdv("—", engine.DEFAULT_CTX.dw, big, engine.DEFAULT_SETTINGS, null), 18);
+      assert.equal(engine.measureAdv("…", engine.DEFAULT_CTX.dw, big, engine.DEFAULT_SETTINGS, null), 18);
+      assert.equal(engine.measureAdv("№", engine.DEFAULT_CTX.dw, big, engine.DEFAULT_SETTINGS, null), 26);
+
+      assert.equal(engine.measureAdv("«", engine.DEFAULT_CTX.lw, main, engine.DEFAULT_SETTINGS, null), 8);
+      assert.equal(engine.measureAdv("—", engine.DEFAULT_CTX.lw, main, engine.DEFAULT_SETTINGS, null), 9);
+      assert.equal(engine.measureAdv("№", engine.DEFAULT_CTX.lw, main, engine.DEFAULT_SETTINGS, null), 13);
+
+      assert.equal(engine.measureAdv("—", engine.DEFAULT_CTX.balloon, dot, engine.DEFAULT_SETTINGS, null), 10);
+      assert.equal(engine.measureAdv("№", engine.DEFAULT_CTX.balloon, dot, engine.DEFAULT_SETTINGS, null), 16);
     });
   });
 

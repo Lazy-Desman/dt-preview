@@ -18,6 +18,10 @@
   let customFontLoaded = false;
   let activeCustomFace = null;
   let lastKey = "";
+  let lastUrl = location.href;
+  let lastRowId = "";
+  let renderSeq = 0;
+  let widgetRefs = null;
   let ctxOverride = "auto"; // per-string, in-memory only
   let faceOverride = "auto"; // per-string, in-memory only
   let previewMode = "translation"; // "translation" | "editor" | "variant"
@@ -30,18 +34,71 @@
   let filterOverflowOnly = false;
   const measureCtxCache = new Map();
   const checkCache = new Map();
+  const SELF_SELECTOR =
+    "#dr-preview-root, [data-dr-preview-btn], [data-dr-overflow-badge], [data-dr-filter-btn]";
+
+  function setTextIfChanged(el, text) {
+    if (el && el.textContent !== text) el.textContent = text;
+  }
+
+  function setTitleIfChanged(el, title) {
+    if (el && el.title !== title) el.title = title;
+  }
+
+  function toggleClassIfChanged(el, cls, force) {
+    const next = !!force;
+    if (el && el.classList.contains(cls) !== next) el.classList.toggle(cls, next);
+  }
+
+  function isSelfNode(n) {
+    if (!n) return false;
+    if (n.nodeType === 1) {
+      return n.matches(SELF_SELECTOR) || !!n.closest(SELF_SELECTOR);
+    }
+    if (n.nodeType === 3) {
+      return !!(n.parentElement && n.parentElement.closest(SELF_SELECTOR));
+    }
+    return false;
+  }
+
+  function isSelfMutation(m) {
+    if (m.target && isSelfNode(m.target)) return true;
+    const added = m.addedNodes || [];
+    const removed = m.removedNodes || [];
+    if (added.length === 0 && removed.length === 0) return false;
+    for (const n of added) {
+      if (!isSelfNode(n)) return false;
+    }
+    for (const n of removed) {
+      if (!isSelfNode(n)) return false;
+    }
+    return true;
+  }
+
+  function isInsidePreviewRoot(target) {
+    if (!target) return false;
+    if (target.nodeType === 1) return !!target.closest("#dr-preview-root");
+    if (target.nodeType === 3) {
+      return !!(target.parentElement && target.parentElement.closest("#dr-preview-root"));
+    }
+    return false;
+  }
 
   /* ── Data loading ──────────────────────────────────────────── */
 
   async function loadData() {
-    const [f, e, s] = await Promise.all([
-      fetch(ext.runtime.getURL("data/fonts.json")).then((r) => r.json()),
-      fetch(ext.runtime.getURL("data/en.json")).then((r) => r.json()),
-      fetch(ext.runtime.getURL("data/subs.json")).then((r) => r.json()),
-    ]);
-    fontsData = f;
-    enData = e;
-    subsData = s;
+    try {
+      const [f, e, s] = await Promise.all([
+        fetch(ext.runtime.getURL("data/fonts.json")).then((r) => r.json()),
+        fetch(ext.runtime.getURL("data/en.json")).then((r) => r.json()),
+        fetch(ext.runtime.getURL("data/subs.json")).then((r) => r.json()),
+      ]);
+      fontsData = f;
+      enData = e;
+      subsData = s;
+    } catch (e) {
+      console.warn("[DRPreview] data load error:", e);
+    }
   }
 
   async function loadSettings() {
@@ -210,8 +267,8 @@
         actionRow.appendChild(btn);
       }
 
-      btn.textContent = isActive ? "👁 В превью" : "👁 Превью";
-      btn.classList.toggle("dr-variant-preview-btn-active", isActive);
+      setTextIfChanged(btn, isActive ? "👁 В превью" : "👁 Превью");
+      toggleClassIfChanged(btn, "dr-variant-preview-btn-active", isActive);
       btn.onclick = (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -331,8 +388,11 @@
           container.appendChild(badge);
         }
       }
-      badge.textContent = "⚠ Вылезает";
-      badge.title = checkRes.reason ? `Вылезает (${checkRes.reason})` : "Текст вылезает за пределы окна";
+      setTextIfChanged(badge, "⚠ Вылезает");
+      setTitleIfChanged(
+        badge,
+        checkRes.reason ? `Вылезает (${checkRes.reason})` : "Текст вылезает за пределы окна"
+      );
     } else if (badge) {
       badge.remove();
     }
@@ -361,9 +421,9 @@
       toolbarCol.appendChild(btn);
     }
 
-    btn.textContent = `⚠ Вылезает: ${overflowRowCount}`;
-    btn.classList.toggle("dr-toolbar-filter-btn-active", filterOverflowOnly);
-    btn.classList.toggle("dr-toolbar-filter-btn-has", overflowRowCount > 0);
+    setTextIfChanged(btn, `⚠ Вылезает: ${overflowRowCount}`);
+    toggleClassIfChanged(btn, "dr-toolbar-filter-btn-active", filterOverflowOnly);
+    toggleClassIfChanged(btn, "dr-toolbar-filter-btn-has", overflowRowCount > 0);
   }
 
   function checkAllRowsOnPage() {
@@ -374,11 +434,17 @@
     for (const row of rows) {
       const keyEl = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
       const rowKey = keyEl && keyEl.textContent ? keyEl.textContent.trim() : "";
-      if (!rowKey) continue;
+      if (!rowKey) {
+        if (!filterOverflowOnly) toggleClassIfChanged(row, "dr-row-hidden", false);
+        continue;
+      }
 
       const cols = row.querySelectorAll(":scope > .col");
       const transCol = cols[cols.length - 1];
-      if (!transCol) continue;
+      if (!transCol) {
+        if (!filterOverflowOnly) toggleClassIfChanged(row, "dr-row-hidden", false);
+        continue;
+      }
 
       let rowHasOverflow = false;
       const items = transCol.querySelectorAll(".border-top");
@@ -393,7 +459,14 @@
       }
 
       if (rowHasOverflow) overflowRowCount++;
-      row.classList.toggle("dr-row-hidden", filterOverflowOnly && !rowHasOverflow);
+      toggleClassIfChanged(row, "dr-row-hidden", filterOverflowOnly && !rowHasOverflow);
+    }
+
+    if (filterOverflowOnly && overflowRowCount === 0) {
+      filterOverflowOnly = false;
+      for (const row of rows) {
+        toggleClassIfChanged(row, "dr-row-hidden", false);
+      }
     }
 
     syncToolbarFilterButton(overflowRowCount);
@@ -401,31 +474,10 @@
 
   /* ── Widget rendering (in-place update) ────────────────────── */
 
-  function buildWidget(key, text, enText, sourceLabel) {
+  function createWidgetShell() {
     const root = document.createElement("div");
     root.id = "dr-preview-root";
     root.className = "dr-card";
-
-    const ctxGuess = engine.guessCtx(key, text, enText);
-    const ctx = ctxOverride !== "auto" ? ctxOverride : ctxGuess;
-    const ctxDef = engine.DEFAULT_CTX[ctx] || engine.DEFAULT_CTX.dw;
-
-    const faceGuess = ctxDef.faceX > 0 ? engine.guessFace(text, enText, ctxDef) : false;
-    const face = faceOverride !== "auto" ? (faceOverride === "portrait" && ctxDef.faceX > 0) : faceGuess;
-
-    const expanded = engine.expandSubs(key, text, subsData);
-
-    let bitmapFont = null;
-    if (settings.fontMode === "bitmap" && bitmapFonts) {
-      bitmapFont = bitmapFonts[ctxDef.font] || bitmapFonts.fnt_main;
-    }
-
-    const measureCtx = buildMeasureCtx(ctxDef);
-
-    const runs = engine.formatText(expanded, ctxDef, face, settings, bitmapFont, measureCtx);
-    const lay = engine.layoutText(runs, ctxDef, face, settings, bitmapFont, measureCtx);
-
-    const badgeOk = !lay.overflowX && !lay.overflowY;
 
     // Header
     const header = document.createElement("div");
@@ -434,16 +486,13 @@
     const title = document.createElement("span");
     title.className = "dr-title";
     const badge = document.createElement("span");
-    badge.className = badgeOk ? "dr-badge-ok" : "dr-badge-warn";
-    badge.textContent = badgeOk ? "✓ Влезает" : "⚠ Вылезает";
+    badge.className = "dr-badge-ok";
     title.appendChild(badge);
 
-    if (sourceLabel) {
-      const srcPill = document.createElement("span");
-      srcPill.className = "dr-source-pill";
-      srcPill.textContent = sourceLabel;
-      title.appendChild(srcPill);
-    }
+    const srcPill = document.createElement("span");
+    srcPill.className = "dr-source-pill";
+    srcPill.style.display = "none";
+    title.appendChild(srcPill);
     header.appendChild(title);
 
     // Controls
@@ -452,15 +501,12 @@
 
     const ctxSelect = document.createElement("select");
     ctxSelect.className = "dr-select";
-    const ctxOpts = ["auto", "dw", "lw", "battle", "shop", "balloon", "ui"];
+    const ctxOpts = ["auto", ...Object.keys(engine.DEFAULT_CTX)];
     for (const o of ctxOpts) {
       const opt = document.createElement("option");
       opt.value = o;
       opt.textContent =
-        o === "auto"
-          ? `Авто (${ctxGuess})`
-          : (engine.DEFAULT_CTX[o] && engine.DEFAULT_CTX[o].name) || o;
-      if (ctxOverride === o) opt.selected = true;
+        o === "auto" ? "Авто" : (engine.DEFAULT_CTX[o] && engine.DEFAULT_CTX[o].name) || o;
       ctxSelect.appendChild(opt);
     }
     ctxSelect.addEventListener("change", () => {
@@ -471,7 +517,7 @@
     const faceSelect = document.createElement("select");
     faceSelect.className = "dr-select";
     const faceOpts = [
-      ["auto", `Авто (${faceGuess ? "да" : "нет"})`],
+      ["auto", "Авто"],
       ["portrait", "Портрет"],
       ["none", "Без портрета"],
     ];
@@ -479,7 +525,6 @@
       const opt = document.createElement("option");
       opt.value = v;
       opt.textContent = l;
-      if (faceOverride === v) opt.selected = true;
       faceSelect.appendChild(opt);
     }
     faceSelect.addEventListener("change", () => {
@@ -488,8 +533,8 @@
     });
 
     const collapseBtn = document.createElement("button");
+    collapseBtn.type = "button";
     collapseBtn.className = "dr-btn";
-    collapseBtn.textContent = settings.collapsed ? "+" : "−";
     collapseBtn.title = "Свернуть/развернуть";
     collapseBtn.addEventListener("click", () => {
       settings.collapsed = !settings.collapsed;
@@ -506,12 +551,109 @@
     // Canvas container
     const canvasWrap = document.createElement("div");
     canvasWrap.className = "dr-canvas-wrap";
-    if (settings.collapsed) canvasWrap.style.display = "none";
-
     const canvas = document.createElement("canvas");
     canvas.className = "dr-preview-canvas";
+    canvasWrap.appendChild(canvas);
+    root.appendChild(canvasWrap);
 
-    engine.drawPreview(canvas, {
+    // Footer (EN ref)
+    const footer = document.createElement("div");
+    footer.className = "dr-footer";
+    footer.style.display = "none";
+    const enRef = document.createElement("div");
+    enRef.className = "dr-enref";
+    footer.appendChild(enRef);
+    root.appendChild(footer);
+
+    return {
+      root,
+      badge,
+      srcPill,
+      ctxSelect,
+      faceSelect,
+      collapseBtn,
+      canvasWrap,
+      canvas,
+      footer,
+      enRef,
+    };
+  }
+
+  function updateWidgetInPlace(key, text, enText, sourceLabel, insertParent, insertBeforeNode) {
+    if (!widgetRefs || !widgetRefs.root || !widgetRefs.root.isConnected) {
+      const existing = document.getElementById("dr-preview-root");
+      if (existing) existing.remove();
+      widgetRefs = createWidgetShell();
+    }
+
+    const refs = widgetRefs;
+    if (!refs.root.isConnected || refs.root.parentNode !== insertParent) {
+      if (insertBeforeNode && insertBeforeNode.parentNode === insertParent) {
+        insertParent.insertBefore(refs.root, insertBeforeNode);
+      } else {
+        insertParent.appendChild(refs.root);
+      }
+    }
+
+    const ctxGuess = engine.guessCtx(key, text, enText);
+    const ctx = ctxOverride !== "auto" ? ctxOverride : ctxGuess;
+    const ctxDef = engine.DEFAULT_CTX[ctx] || engine.DEFAULT_CTX.dw;
+
+    const faceGuess = ctxDef.faceX > 0 ? engine.guessFace(text, enText, ctxDef) : false;
+    const face =
+      faceOverride !== "auto" ? faceOverride === "portrait" && ctxDef.faceX > 0 : faceGuess;
+
+    const expanded = engine.expandSubs(key, text, subsData);
+
+    let bitmapFont = null;
+    if (settings.fontMode === "bitmap" && bitmapFonts) {
+      bitmapFont = bitmapFonts[ctxDef.font] || bitmapFonts.fnt_main;
+    }
+
+    const measureCtx = buildMeasureCtx(ctxDef);
+
+    const runs = engine.formatText(expanded, ctxDef, face, settings, bitmapFont, measureCtx);
+    const lay = engine.layoutText(runs, ctxDef, face, settings, bitmapFont, measureCtx);
+
+    const badgeOk = !lay.overflowX && !lay.overflowY;
+    const badgeCls = badgeOk ? "dr-badge-ok" : "dr-badge-warn";
+    if (refs.badge.className !== badgeCls) refs.badge.className = badgeCls;
+    setTextIfChanged(refs.badge, badgeOk ? "✓ Влезает" : "⚠ Вылезает");
+
+    if (sourceLabel) {
+      if (refs.srcPill.style.display !== "") refs.srcPill.style.display = "";
+      setTextIfChanged(refs.srcPill, sourceLabel);
+    } else if (refs.srcPill.style.display !== "none") {
+      refs.srcPill.style.display = "none";
+    }
+
+    // Update ctxSelect options if needed & preserve selection
+    const autoCtxLabel = `Авто (${ctxGuess})`;
+    const firstCtxOpt = refs.ctxSelect.options[0];
+    if (firstCtxOpt && firstCtxOpt.textContent !== autoCtxLabel) {
+      firstCtxOpt.textContent = autoCtxLabel;
+    }
+    if (refs.ctxSelect.value !== ctxOverride) {
+      refs.ctxSelect.value = ctxOverride;
+    }
+
+    const autoFaceLabel = `Авто (${faceGuess ? "да" : "нет"})`;
+    const firstFaceOpt = refs.faceSelect.options[0];
+    if (firstFaceOpt && firstFaceOpt.textContent !== autoFaceLabel) {
+      firstFaceOpt.textContent = autoFaceLabel;
+    }
+    if (refs.faceSelect.value !== faceOverride) {
+      refs.faceSelect.value = faceOverride;
+    }
+
+    setTextIfChanged(refs.collapseBtn, settings.collapsed ? "+" : "−");
+
+    const wrapDisplay = settings.collapsed ? "none" : "";
+    if (refs.canvasWrap.style.display !== wrapDisplay) {
+      refs.canvasWrap.style.display = wrapDisplay;
+    }
+
+    engine.drawPreview(refs.canvas, {
       ctx: ctxDef,
       face: face,
       lay: lay,
@@ -520,32 +662,51 @@
       settings: settings,
     });
 
-    canvasWrap.appendChild(canvas);
-    root.appendChild(canvasWrap);
-
     if (settings.showEnRef && enText && !settings.collapsed) {
-      const footer = document.createElement("div");
-      footer.className = "dr-footer";
-      const enRef = document.createElement("div");
-      enRef.className = "dr-enref";
-      enRef.textContent = "EN: " + enText;
-      footer.appendChild(enRef);
-      root.appendChild(footer);
+      if (refs.footer.style.display !== "") refs.footer.style.display = "";
+      setTextIfChanged(refs.enRef, "EN: " + enText);
+    } else if (refs.footer.style.display !== "none") {
+      refs.footer.style.display = "none";
     }
-
-    return root;
   }
 
   /* ── Main render (in-place update) ─────────────────────────── */
 
   function removeExisting() {
+    if (widgetRefs && widgetRefs.root && widgetRefs.root.isConnected) {
+      widgetRefs.root.remove();
+    }
+    widgetRefs = null;
     const old = document.getElementById("dr-preview-root");
     if (old) old.remove();
   }
 
+  function resetRowState() {
+    lastKey = "";
+    lastRowId = "";
+    ctxOverride = "auto";
+    faceOverride = "auto";
+    previewMode = "translation";
+    selectedVariantIndex = -1;
+    selectedVariantText = "";
+    selectedVariantAuthor = "";
+  }
+
+  function checkNavigation() {
+    if (location.href !== lastUrl) {
+      lastUrl = location.href;
+      filterOverflowOnly = false;
+      resetRowState();
+      removeExisting();
+    }
+  }
+
   async function render() {
     if (!fontsData || !enData) return;
+    const seq = ++renderSeq;
+    checkNavigation();
     await ensureVectorFont();
+    if (seq !== renderSeq) return;
     checkAllRowsOnPage();
 
     const panel = findEditorPanel();
@@ -555,8 +716,21 @@
     const addBtn = findAddButton(col);
     if (!addBtn) return;
 
-    const key = findActiveKey() || lastKey;
-    if (!key) return;
+    const activeRow = findActiveRow();
+    if (activeRow) {
+      lastRowId = activeRow.id || "";
+    } else if (lastRowId && !document.getElementById(lastRowId)) {
+      resetRowState();
+      removeExisting();
+      return;
+    }
+
+    const activeKey = findActiveKey();
+    const key = activeKey || lastKey;
+    if (!key) {
+      removeExisting();
+      return;
+    }
 
     // Reset overrides & preview mode BEFORE updating lastKey
     if (key !== lastKey) {
@@ -586,15 +760,11 @@
       sourceLabel = `Перевод${activeTrans.author ? " · " + activeTrans.author : ""}`;
     }
 
-    removeExisting();
-
-    const widget = buildWidget(key, text, enText, sourceLabel);
     const insertBefore = findInsertionPoint(addBtn, col) || addBtn.parentElement;
-    if (insertBefore && insertBefore.parentNode) {
-      insertBefore.parentNode.insertBefore(widget, insertBefore);
-    } else {
-      col.insertBefore(widget, addBtn);
-    }
+    const insertParent = insertBefore && insertBefore.parentNode ? insertBefore.parentNode : col;
+    const beforeNode = insertBefore && insertBefore.parentNode ? insertBefore : addBtn;
+
+    updateWidgetInPlace(key, text, enText, sourceLabel, insertParent, beforeNode);
   }
 
   /* ── Events ────────────────────────────────────────────────── */
@@ -632,52 +802,7 @@
   function setupObserver() {
     if (mo) mo.disconnect();
     mo = new MutationObserver((mutations) => {
-      // Ignore mutations inside #dr-preview-root to prevent feedback loop
-      for (const m of mutations) {
-        if (
-          m.target &&
-          (m.target.id === "dr-preview-root" ||
-            (m.target.parentElement && m.target.parentElement.id === "dr-preview-root") ||
-            (m.target.nodeType === 1 && m.target.closest("#dr-preview-root")))
-        ) {
-          return; // skip this batch
-        }
-        // Also skip if added/removed nodes are inside dr-preview-root
-        if (m.addedNodes && m.addedNodes.length > 0) {
-          let skip = false;
-          for (const n of m.addedNodes) {
-            if (
-              n.nodeType === 1 &&
-              (n.id === "dr-preview-root" ||
-                n.hasAttribute?.("data-dr-preview-btn") ||
-                n.hasAttribute?.("data-dr-overflow-badge") ||
-                n.hasAttribute?.("data-dr-filter-btn") ||
-                n.closest?.("#dr-preview-root"))
-            ) {
-              skip = true;
-              break;
-            }
-          }
-          if (skip) return;
-        }
-        if (m.removedNodes && m.removedNodes.length > 0) {
-          let skip = false;
-          for (const n of m.removedNodes) {
-            if (
-              n.nodeType === 1 &&
-              (n.id === "dr-preview-root" ||
-                n.hasAttribute?.("data-dr-preview-btn") ||
-                n.hasAttribute?.("data-dr-overflow-badge") ||
-                n.hasAttribute?.("data-dr-filter-btn") ||
-                n.closest?.("#dr-preview-root"))
-            ) {
-              skip = true;
-              break;
-            }
-          }
-          if (skip) return;
-        }
-      }
+      if (mutations.every(isSelfMutation)) return;
       debouncedRender(200);
     });
     mo.observe(document.body, {
@@ -686,7 +811,21 @@
       attributes: true,
       attributeFilter: ["style"],
     });
-    document.addEventListener("click", () => debouncedRender(80), true);
+    document.addEventListener(
+      "click",
+      (e) => {
+        if (isInsidePreviewRoot(e.target)) return;
+        if (
+          e.target &&
+          e.target.nodeType === 1 &&
+          e.target.closest("[data-dr-preview-btn], [data-dr-filter-btn]")
+        ) {
+          return;
+        }
+        debouncedRender(80);
+      },
+      true
+    );
   }
 
   /* ── Storage changes ───────────────────────────────────────── */
@@ -695,14 +834,23 @@
     if (area !== "local") return;
     let changed = false;
     for (const k of Object.keys(engine.DEFAULT_SETTINGS)) {
-      if (changes[k] && changes[k].newValue !== settings[k]) {
-        settings[k] = changes[k].newValue;
-        changed = true;
+      if (changes[k]) {
+        const nextVal =
+          changes[k].newValue === undefined ? engine.DEFAULT_SETTINGS[k] : changes[k].newValue;
+        if (nextVal !== settings[k]) {
+          settings[k] = nextVal;
+          changed = true;
+        }
       }
     }
     // Hot-reload custom font when URL changes
     if (changes.customFontDataUrl) {
       customFontLoaded = false;
+      vectorFontFamily = null;
+      if (activeCustomFace) {
+        document.fonts.delete(activeCustomFace);
+        activeCustomFace = null;
+      }
       measureCtxCache.clear();
       checkCache.clear();
       ensureVectorFont().then(() => debouncedRender(100));
@@ -718,14 +866,20 @@
   /* ── Init ──────────────────────────────────────────────────── */
 
   async function init() {
-    await loadData();
-    await loadSettings();
-    bitmapFonts = engine.loadBitmapFonts(fontsData);
-    await bitmapFonts.ready;
-    await ensureVectorFont();
-    attachListeners();
-    setupObserver();
-    debouncedRender(300);
+    try {
+      await loadData();
+      await loadSettings();
+      if (fontsData) {
+        bitmapFonts = engine.loadBitmapFonts(fontsData);
+        await bitmapFonts.ready;
+      }
+      await ensureVectorFont();
+      attachListeners();
+      setupObserver();
+      debouncedRender(300);
+    } catch (e) {
+      console.warn("[DRPreview] init error:", e);
+    }
   }
 
   if (document.readyState === "complete" || document.readyState === "interactive") {

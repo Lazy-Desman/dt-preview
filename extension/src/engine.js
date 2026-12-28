@@ -57,6 +57,18 @@
       wrap: true,
       scale: 1,
     },
+    shop_music: {
+      name: "Магазин (музыка) · диалог",
+      font: "fnt_mainbig",
+      chars: 37,
+      faceChars: 0,
+      faceX: 0,
+      hspace: 16,
+      vspace: 36,
+      lines: 5,
+      wrap: true,
+      scale: 1,
+    },
     balloon: {
       name: "Облачко · ручные переносы",
       font: "fnt_dotumche",
@@ -117,6 +129,20 @@
     b: "#86a7ff",
   };
 
+  // Fallback advance widths for Russian punctuation missing from fonts.json
+  // (calibrated to DeltaruneRus/lang/fonts/*.ttf).
+  const MISSING_PUNCT_ADV = {
+    0x00ab: { fnt_mainbig: 16, fnt_main: 8, fnt_dotumche: 8 }, // «
+    0x00bb: { fnt_mainbig: 16, fnt_main: 8, fnt_dotumche: 8 }, // »
+    0x2014: { fnt_mainbig: 18, fnt_main: 9, fnt_dotumche: 10 }, // —
+    0x2026: { fnt_mainbig: 18, fnt_main: 9, fnt_dotumche: 10 }, // …
+    0x2116: { fnt_mainbig: 26, fnt_main: 13, fnt_dotumche: 16 }, // №
+    0x201c: { fnt_mainbig: 12, fnt_main: 6, fnt_dotumche: 7 }, // “
+    0x201d: { fnt_mainbig: 12, fnt_main: 6, fnt_dotumche: 7 }, // ”
+    0x201e: { fnt_mainbig: 12, fnt_main: 6, fnt_dotumche: 7 }, // „
+    0x2019: { fnt_mainbig: 6, fnt_main: 3, fnt_dotumche: 3 }, // ’
+  };
+
   /* ── Helpers ───────────────────────────────────────────────── */
 
   function stripCodes(s) {
@@ -128,24 +154,29 @@
 
   function guessCtx(key, text, enText) {
     const ref = enText != null && enText !== "" ? enText : text || "";
-    const obj = (key || "").split("_slash_")[0];
+    const cleanKey = (key || "").replace(/^spm?_/, "");
+    const obj = cleanKey.split("_slash_")[0];
     const t = stripCodes(ref).replace(/~\d/g, "").replace(/^[\s|]+/, "");
 
-    const battle = /_enemy|scr_monster|battle|scr_spell|scr_mercy|_boss|recruit|scr_act/i.test(obj);
+    const battle =
+      /_enemy|scr_monster|battle|scr_spell|scr_mercy|_boss|recruit|scr_act|scr_encountersetup|obj_baseenemy|miniboss/i.test(
+        obj
+      );
     const light =
       /LW|town|festival|noellehouse|church_entrance|krisroom|hospital|school|diner|library|beach|_light/i.test(obj);
 
     // 1. UI check (must come before "*" check)
     if (
       /^DEVICE_|_menu|Draw_|scr_iteminfo|scr_armorinfo|scr_weaponinfo|scr_spellinfo|scr_recruit_info|scr_monstersetup|scr_itemuse|name/i.test(
-        key || ""
+        cleanKey
       ) &&
       !t.startsWith("*")
     ) {
       return "ui";
     }
-    // 2. Dialogue lines starting with "*" → shop/battle/lw/dw
+    // 2. Dialogue lines starting with "*" → shop_music/shop/battle/lw/dw
     if (t.startsWith("*")) {
+      if (/^obj_shop_ch2_music/i.test(obj)) return "shop_music";
       const shop = /^obj_shop/i.test(obj);
       if (shop) return "shop";
       return battle ? "battle" : light ? "lw" : "dw";
@@ -252,8 +283,13 @@
   function measureAdv(ch, ctx, font, settings, measureCtx) {
     if (ch === "\t" || ch === " " || ch === "*") return ctx.hspace;
     if (settings.fontMode === "bitmap" && font) {
-      const g = font.glyphs.get(ch.charCodeAt(0));
+      const code = ch.charCodeAt(0);
+      const g = font.glyphs.get(code);
       if (g) return g.shift + (settings.letterSpacing || 0);
+      const punct = MISSING_PUNCT_ADV[code];
+      if (punct && punct[ctx.font] != null) {
+        return punct[ctx.font] + (settings.letterSpacing || 0);
+      }
       return ctx.hspace;
     }
     if (measureCtx && (settings.fontMode === "operator" || settings.fontMode === "custom")) {
@@ -287,8 +323,16 @@
 
       // Control code \XX (backslash + 2 chars in GML, 3 chars total)
       if (ch === "\\" && i + 1 < text.length) {
-        flush();
         const codeType = text[i + 1];
+
+        // \# — escaped literal # (2 chars)
+        if (codeType === "#") {
+          buf += "#";
+          i += 2;
+          continue;
+        }
+
+        flush();
         const codeLen = i + 2 < text.length ? 3 : 2;
         const code = text.slice(i, i + codeLen);
 
@@ -344,6 +388,17 @@
         runs.push({ text: "", col, kind: "ctrl", code });
         i += codeLen;
         continue;
+      }
+
+      // Ch3 Tenna inline brace tags {I:...} / {S:...} (zero-width ctrl)
+      if (ch === "{" && i + 2 < text.length && (text[i + 1] === "I" || text[i + 1] === "S") && text[i + 2] === ":") {
+        const closeIdx = text.indexOf("}", i + 3);
+        if (closeIdx !== -1) {
+          flush();
+          runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, closeIdx + 1) });
+          i = closeIdx + 1;
+          continue;
+        }
       }
 
       // Pause ^N (2 chars)
@@ -485,7 +540,6 @@
       if (run.kind === "break" || run.kind === "end") {
         finishLine();
         if (run.kind === "end") break;
-        applyStarIndent();
         continue;
       }
 
@@ -506,6 +560,9 @@
 
       for (let ci = 0; ci < run.text.length; ci++) {
         const ch = run.text[ci];
+        if (lines.length > 0 && curLine.glyphs.length === 0 && curLine.indent === 0 && aster && ch !== "*") {
+          applyStarIndent();
+        }
         const adv = measureAdv(ch, ctx, font, settings, measureCtx);
 
         let displayCh = ch;
@@ -688,6 +745,11 @@
               glyph.w,
               glyph.h
             );
+          } else if (q.ch !== " ") {
+            g.font = `${vectorFontPx}px monospace`;
+            g.textBaseline = "top";
+            g.fillStyle = col;
+            g.fillText(q.ch, pad + q.x, pad + q.line * ctx.vspace);
           }
         } else if (vectorFontFamily) {
           g.font = `${vectorFontPx}px "${vectorFontFamily}", monospace`;

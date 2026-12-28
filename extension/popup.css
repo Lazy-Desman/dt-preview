@@ -15,6 +15,12 @@ body {
   padding: 12px;
 }
 
+body.tab-mode {
+  width: auto;
+  max-width: 440px;
+  margin: 24px auto;
+}
+
 .popup-wrap {
   display: flex;
   flex-direction: column;
@@ -103,6 +109,10 @@ input[type="number"] {
   color: #8888aa;
   margin: 4px 0;
   word-break: break-all;
+}
+
+.font-status.error {
+  color: #f87171;
 }
 
 .btn-primary {
