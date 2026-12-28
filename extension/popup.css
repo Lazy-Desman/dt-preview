@@ -1,4 +1,4 @@
-/* Popup — dark clean DELTARUNE style */
+/* Popup — clean dark DELTARUNE style with SteamHappy yellow accents */
 
 * {
   box-sizing: border-box;
@@ -17,7 +17,7 @@ body {
 
 body.tab-mode {
   width: auto;
-  max-width: 440px;
+  max-width: 460px;
   margin: 24px auto;
 }
 
@@ -29,50 +29,37 @@ body.tab-mode {
 
 h1 {
   font-size: 15px;
-  color: #c4b5fd;
-  letter-spacing: 0.5px;
+  color: #facc15;
+  letter-spacing: 0.3px;
 }
 
 .sub {
   font-size: 11px;
-  color: #666680;
+  color: #8888aa;
   margin-bottom: 4px;
 }
 
 section {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 5px;
   padding: 8px 0;
   border-top: 1px solid #222233;
 }
 
 .section-label {
   font-size: 11px;
-  color: #8888aa;
+  color: #eab308;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-}
-
-.radio-row label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  cursor: pointer;
-  color: #c0c0d0;
-}
-
-.radio-row input[type="radio"] {
-  accent-color: #7c3aed;
 }
 
 select,
 input[type="number"],
 input[type="text"] {
   background: #1e1e28;
-  color: #c0c0d0;
+  color: #e0e0e0;
   border: 1px solid #444455;
   border-radius: 4px;
   padding: 5px 8px;
@@ -84,20 +71,33 @@ input[type="number"] {
   width: 80px;
 }
 
-.checkbox-row label {
+input[type="file"] {
+  font-size: 12px;
+  color: #c0c0d0;
+}
+
+.custom-fonts-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.custom-font-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  background: #1b1b26;
+  border: 1px solid #3f3a20;
+  border-radius: 4px;
+}
+
+.custom-font-name {
   font-size: 12px;
-  cursor: pointer;
-}
-
-.checkbox-row input[type="checkbox"] {
-  accent-color: #7c3aed;
-}
-
-.mt-8 {
-  margin-top: 8px;
+  color: #fef3c7;
+  word-break: break-all;
 }
 
 .hidden {
@@ -108,7 +108,7 @@ input[type="number"] {
   font-size: 11px;
   color: #8888aa;
   margin: 2px 0;
-  word-break: break-all;
+  word-break: break-word;
 }
 
 .font-status.ok {
@@ -141,13 +141,14 @@ input[type="number"] {
 }
 
 .btn-primary {
-  background: #7c3aed;
-  color: #ffffff;
-  border: 1px solid #8b5cf6;
+  background: #facc15;
+  color: #1f2937;
+  border: 1px solid #eab308;
+  font-weight: 600;
 }
 
 .btn-primary:hover {
-  background: #6d28d9;
+  background: #eab308;
 }
 
 .btn-secondary {
@@ -168,6 +169,13 @@ input[type="number"] {
 
 .btn-danger:hover {
   background: #552222;
+}
+
+.btn-danger-sm {
+  padding: 2px 8px;
+  font-size: 11px;
+  align-self: auto;
+  flex-shrink: 0;
 }
 
 #mini-preview {

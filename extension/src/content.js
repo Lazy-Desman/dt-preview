@@ -36,24 +36,30 @@
     "M487.4 315.7l-42.6-24.6c4.3-23.2 4.3-47 0-70.2l42.6-24.6c4.9-2.8 7.1-8.6 5.5-14-11.1-35.6-30-67.8-54.7-94.6-3.8-4.1-10-5.1-14.8-2.3L380.8 110c-17.9-15.4-38.5-27.3-60.8-35.1V25.8c0-5.6-3.9-10.5-9.4-11.7-36.7-8.2-74.3-7.8-109.2 0-5.5 1.2-9.4 6.1-9.4 11.7V75c-22.2 7.9-42.8 19.8-60.8 35.1L88.7 85.5c-4.9-2.8-11-1.9-14.8 2.3-24.7 26.7-43.6 58.9-54.7 94.6-1.7 5.4.6 11.2 5.5 14L67.3 221c-4.3 23.2-4.3 47 0 70.2l-42.6 24.6c-4.9 2.8-7.1 8.6-5.5 14 11.1 35.6 30 67.8 54.7 94.6 3.8 4.1 10 5.1 14.8 2.3l42.6-24.6c17.9 15.4 38.5 27.3 60.8 35.1v49.2c0 5.6 3.9 10.5 9.4 11.7 36.7 8.2 74.3 7.8 109.2 0 5.5-1.2 9.4-6.1 9.4-11.7v-49.2c22.2-7.9 42.8-19.8 60.8-35.1l42.6 24.6c4.9 2.8 11 1.9 14.8-2.3 24.7-26.7 43.6-58.9 54.7-94.6 1.5-5.5-.7-11.3-5.6-14.1zM256 336c-44.1 0-80-35.9-80-80s35.9-80 80-80 80 35.9 80 80-35.9 80-80 80z";
 
   const SELF_SELECTOR =
-    "#dr-preview-root, #dr-settings-modal, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-preview-btn], [data-dr-overflow-badge]";
+    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-preview-btn], [data-dr-overflow-badge]";
   const CLICK_IGNORE_SELECTOR =
-    "#dr-preview-root, #dr-settings-modal, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-preview-btn]";
+    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-preview-btn]";
 
   let fontsData = null;
   let enData = null;
   let subsData = null;
-  let bitmapFonts = null; // loaded once at init
-  let settings = { fontMode: "ttf", ...engine.DEFAULT_SETTINGS };
+  let bitmapFonts = null;
+  let settings = {
+    fontMode: "ttf",
+    defaultFont: "ttf",
+    customFonts: [],
+    ...engine.DEFAULT_SETTINGS,
+  };
   let keyOverrides = {};
   let operatorFontLoaded = false;
-  let customFontLoaded = false;
-  let activeCustomFace = null;
-  const loadedBundledFonts = new Map(); // fontKey -> Promise<string|null> (family name)
+  const loadedBundledFonts = new Map(); // fontKey -> Promise<string|null>
   const resolvedBundledFamilies = new Map(); // fontKey -> family name
+  const loadedCustomFaces = new Map(); // id -> { face, family, dataUrl }
+  const customFontPromises = new Map(); // id -> Promise<string|null>
 
   let lastKey = "";
   let lastUrl = location.href;
+  let lastPathname = location.pathname;
   let lastRowId = "";
   let renderSeq = 0;
   let widgetRefs = null;
@@ -66,12 +72,26 @@
   let debounceTimer = null;
   let mo = null;
   let boundTextarea = null;
+
+  // Filter state
   let filterOverflowOnly = false;
-  let filterCtxType = "all";
-  let lastOverflowRowCount = 0;
-  let modalEl = null;
-  let modalRefs = null;
-  let modalEscBound = false;
+  let filterTypeEnabled = false;
+  let filterCtxType = "dw";
+  let sectionCacheKey = "";
+  let sectionStringsCache = null;
+  let sectionLoadingPromise = null;
+  let sectionFilterSeq = 0;
+  let filteredStrings = [];
+  let filteredPage = 1;
+  let activeFilteredString = null;
+  let filterFallbackMode = false;
+
+  // In-page settings view state
+  let settingsPageOpen = false;
+  let settingsPageEl = null;
+  let settingsPageRefs = null;
+  let settingsEscBound = false;
+
   const measureCtxCache = new Map();
   const checkCache = new Map();
 
@@ -99,6 +119,33 @@
     return Math.round(((ctxDef && ctxDef.vspace) || 18) * 0.72);
   }
 
+  function normalizeCustomFonts(raw) {
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(
+      (f) => f && typeof f.id === "string" && typeof f.name === "string" && typeof f.dataUrl === "string" && f.dataUrl
+    );
+  }
+
+  function getDefaultFontValue() {
+    const df = settings.defaultFont;
+    if (df === "ttf" || df === "operator" || df === "bitmap") return df;
+    if (typeof df === "string" && df.startsWith("custom:")) {
+      const id = df.slice(7);
+      if (settings.customFonts.some((f) => f.id === id)) return df;
+    }
+    if (settings.fontMode === "operator" || settings.fontMode === "bitmap") {
+      return settings.fontMode;
+    }
+    return "ttf";
+  }
+
+  function fontModeFromDefaultFont(df) {
+    if (df === "operator") return "operator";
+    if (df === "bitmap") return "bitmap";
+    if (typeof df === "string" && df.startsWith("custom:")) return "custom";
+    return "ttf";
+  }
+
   function parseImportedConfig(jsonText) {
     if (typeof engine.parseImportedConfig === "function") {
       return engine.parseImportedConfig(jsonText);
@@ -113,14 +160,14 @@
       if (["ttf", "operator", "custom", "bitmap"].includes(s.fontMode)) {
         result.settings.fontMode = s.fontMode;
       }
+      if (typeof s.defaultFont === "string") {
+        result.settings.defaultFont = s.defaultFont;
+      }
       if (["px", "chars"].includes(s.wrapMode)) {
         result.settings.wrapMode = s.wrapMode;
       }
       if (s.letterSpacing !== undefined && Number.isFinite(Number(s.letterSpacing))) {
         result.settings.letterSpacing = Math.max(-4, Math.min(8, Number(s.letterSpacing)));
-      }
-      if (typeof s.showEnRef === "boolean") {
-        result.settings.showEnRef = s.showEnRef;
       }
     }
     if (data.keyOverrides && typeof data.keyOverrides === "object" && !Array.isArray(data.keyOverrides)) {
@@ -137,7 +184,7 @@
         if (
           typeof v.font === "string" &&
           v.font !== "auto" &&
-          (bundled[v.font] || v.font === "operator" || v.font === "custom")
+          (bundled[v.font] || v.font === "operator" || v.font === "custom" || v.font.startsWith("custom:"))
         ) {
           entry.font = v.font;
         }
@@ -193,6 +240,10 @@
     return true;
   }
 
+  function isFilterActive() {
+    return filterOverflowOnly || filterTypeEnabled;
+  }
+
   /* ── Data & storage loading ────────────────────────────────── */
 
   async function loadData() {
@@ -213,17 +264,65 @@
   async function loadSettings() {
     const stored = await ext.storage.local.get({
       ...engine.DEFAULT_SETTINGS,
+      customFonts: [],
+      defaultFont: "",
+      customFontName: "",
+      customFontDataUrl: "",
       keyOverrides: {},
     });
-    const nextSettings = { ...engine.DEFAULT_SETTINGS };
+
+    const nextSettings = {
+      ...engine.DEFAULT_SETTINGS,
+      customFonts: normalizeCustomFonts(stored.customFonts),
+      defaultFont: typeof stored.defaultFont === "string" ? stored.defaultFont : "",
+    };
     for (const k of Object.keys(engine.DEFAULT_SETTINGS)) {
       if (stored[k] !== undefined) nextSettings[k] = stored[k];
     }
+
+    // Auto-migrate legacy single custom font
+    let migrated = false;
+    if (stored.customFontDataUrl && nextSettings.customFonts.length === 0) {
+      const id = "legacy_" + Date.now().toString(36);
+      nextSettings.customFonts = [
+        {
+          id,
+          name: stored.customFontName || "custom-font.ttf",
+          dataUrl: stored.customFontDataUrl,
+        },
+      ];
+      if (stored.fontMode === "custom") {
+        nextSettings.defaultFont = `custom:${id}`;
+      }
+      migrated = true;
+    }
+
+    if (!nextSettings.defaultFont) {
+      nextSettings.defaultFont =
+        nextSettings.fontMode === "operator" || nextSettings.fontMode === "bitmap"
+          ? nextSettings.fontMode
+          : "ttf";
+    }
+    nextSettings.fontMode = fontModeFromDefaultFont(nextSettings.defaultFont);
+
     settings = nextSettings;
     keyOverrides =
       stored.keyOverrides && typeof stored.keyOverrides === "object" && !Array.isArray(stored.keyOverrides)
         ? stored.keyOverrides
         : {};
+
+    if (migrated) {
+      try {
+        await ext.storage.local.set({
+          customFonts: settings.customFonts,
+          defaultFont: settings.defaultFont,
+          fontMode: settings.fontMode,
+        });
+      } catch (err) {
+        console.warn("[DRPreview] migration save error:", err);
+      }
+    }
+
     return settings;
   }
 
@@ -254,7 +353,7 @@
     }
     keyOverrides = next;
     checkCache.clear();
-    updateModalOverrideCount();
+    updateSettingsPageOverrideCount();
     try {
       await ext.storage.local.set({ keyOverrides });
     } catch (err) {
@@ -288,21 +387,33 @@
     }
   }
 
-  async function ensureCustomFont() {
-    if (!settings.customFontDataUrl) return null;
-    if (customFontLoaded && activeCustomFace) return "DRCustomFont";
-    try {
-      if (activeCustomFace) {
-        document.fonts.delete(activeCustomFace);
-        activeCustomFace = null;
-      }
-      activeCustomFace = await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
-      customFontLoaded = true;
-      return "DRCustomFont";
-    } catch (e) {
-      console.warn("[DRPreview] custom font load error:", e);
-      return null;
+  function ensureCustomFontById(id) {
+    const entry = settings.customFonts.find((f) => f.id === id);
+    if (!entry) return Promise.resolve(null);
+    const cached = loadedCustomFaces.get(id);
+    if (cached && cached.dataUrl === entry.dataUrl) {
+      return Promise.resolve(cached.family);
     }
+    if (customFontPromises.has(id)) return customFontPromises.get(id);
+
+    if (cached) {
+      document.fonts.delete(cached.face);
+      loadedCustomFaces.delete(id);
+    }
+    const family = "DRCustom_" + id;
+    const p = loadFontFaceFromUrl(family, entry.dataUrl)
+      .then((face) => {
+        loadedCustomFaces.set(id, { face, family, dataUrl: entry.dataUrl });
+        customFontPromises.delete(id);
+        return family;
+      })
+      .catch((e) => {
+        console.warn("[DRPreview] custom font load error:", id, e);
+        customFontPromises.delete(id);
+        return null;
+      });
+    customFontPromises.set(id, p);
+    return p;
   }
 
   function ensureBundledFont(fontKey) {
@@ -327,11 +438,38 @@
   }
 
   async function ensureVectorFont() {
-    if (settings.fontMode === "operator") {
+    const df = getDefaultFontValue();
+    if (df === "operator") {
       await ensureOperatorFont();
-    } else if (settings.fontMode === "custom" && settings.customFontDataUrl) {
-      await ensureCustomFont();
+    } else if (df.startsWith("custom:")) {
+      await ensureCustomFontById(df.slice(7));
+    } else if (df === "ttf") {
+      await ensureBundledFont(engine.DEFAULT_CTX.dw.font || "fnt_mainbig");
     }
+  }
+
+  async function ensureCoreFontsForFilter() {
+    const tasks = [
+      ensureBundledFont("fnt_mainbig"),
+      ensureBundledFont("fnt_main"),
+      ensureBundledFont("fnt_dotumche"),
+    ];
+    const df = getDefaultFontValue();
+    if (df === "operator") tasks.push(ensureOperatorFont());
+    if (df.startsWith("custom:")) tasks.push(ensureCustomFontById(df.slice(7)));
+    await Promise.all(tasks);
+  }
+
+  function resolveCustomIdFromToken(token) {
+    if (!token) return null;
+    if (token.startsWith("custom:")) {
+      const id = token.slice(7);
+      return settings.customFonts.some((f) => f.id === id) ? id : null;
+    }
+    if (token === "custom" && settings.customFonts.length > 0) {
+      return settings.customFonts[0].id;
+    }
+    return null;
   }
 
   function resolveFontSelectionSync(ctxDef, ovFont) {
@@ -347,11 +485,19 @@
       };
     }
 
-    if (chosen === "custom" && settings.customFontDataUrl) {
-      if (!customFontLoaded) ensureCustomFont();
+    const chosenCustomId = chosen ? resolveCustomIdFromToken(chosen) : null;
+    if (chosenCustomId) {
+      const cached = loadedCustomFaces.get(chosenCustomId);
+      if (!cached && !customFontPromises.has(chosenCustomId)) {
+        ensureCustomFontById(chosenCustomId).then(() => {
+          measureCtxCache.clear();
+          checkCache.clear();
+          debouncedRender(50);
+        });
+      }
       return {
         fontKey: "custom",
-        vectorFamily: customFontLoaded ? "DRCustomFont" : null,
+        vectorFamily: cached ? cached.family : null,
         useBitmap: false,
       };
     }
@@ -368,8 +514,9 @@
       return { fontKey: chosen, vectorFamily: fam, useBitmap: false };
     }
 
-    // Auto based on global fontMode
-    if (settings.fontMode === "operator") {
+    // Auto based on defaultFont
+    const df = getDefaultFontValue();
+    if (df === "operator") {
       if (!operatorFontLoaded) ensureOperatorFont();
       return {
         fontKey: "operator",
@@ -377,15 +524,23 @@
         useBitmap: false,
       };
     }
-    if (settings.fontMode === "custom" && settings.customFontDataUrl) {
-      if (!customFontLoaded) ensureCustomFont();
+    if (df.startsWith("custom:")) {
+      const id = df.slice(7);
+      const cached = loadedCustomFaces.get(id);
+      if (!cached && !customFontPromises.has(id)) {
+        ensureCustomFontById(id).then(() => {
+          measureCtxCache.clear();
+          checkCache.clear();
+          debouncedRender(50);
+        });
+      }
       return {
         fontKey: "custom",
-        vectorFamily: customFontLoaded ? "DRCustomFont" : null,
+        vectorFamily: cached ? cached.family : null,
         useBitmap: false,
       };
     }
-    if (settings.fontMode === "bitmap") {
+    if (df === "bitmap") {
       return { fontKey: ctxDef.font, vectorFamily: null, useBitmap: true };
     }
 
@@ -405,25 +560,39 @@
   async function ensureFontSelectionReady(ctxDef, ovFont) {
     const bundled = getBundledTtfFonts();
     const chosen = ovFont && ovFont !== "auto" ? ovFont : null;
+    const chosenCustomId = chosen ? resolveCustomIdFromToken(chosen) : null;
+    const df = getDefaultFontValue();
 
     if (chosen === "operator") {
       await ensureOperatorFont();
-    } else if (chosen === "custom" && settings.customFontDataUrl) {
-      await ensureCustomFont();
+    } else if (chosenCustomId) {
+      await ensureCustomFontById(chosenCustomId);
     } else if (chosen && bundled[chosen]) {
       await ensureBundledFont(chosen);
-    } else if (settings.fontMode === "ttf") {
+    } else if (df === "ttf") {
       const defaultKey = bundled[ctxDef.font] ? ctxDef.font : "fnt_main";
       await ensureBundledFont(defaultKey);
-    } else if (settings.fontMode === "operator") {
+    } else if (df === "operator") {
       await ensureOperatorFont();
-    } else if (settings.fontMode === "custom" && settings.customFontDataUrl) {
-      await ensureCustomFont();
+    } else if (df.startsWith("custom:")) {
+      await ensureCustomFontById(df.slice(7));
     }
     return resolveFontSelectionSync(ctxDef, ovFont);
   }
 
   /* ── DOM helpers ───────────────────────────────────────────── */
+
+  function findHeaderBar() {
+    return document.querySelector(
+      ".bg-white.py-1.border-bottom.d-flex.flex-wrap.justify-content-between.container-fluid"
+    );
+  }
+
+  function findMainAppRoot() {
+    const header = findHeaderBar();
+    if (header && header.parentElement) return header.parentElement;
+    return document.querySelector('div[style*="height: 100vh"]');
+  }
 
   function findEditorPanel() {
     const cols = document.querySelectorAll(".col-md-4");
@@ -613,8 +782,7 @@
 
   function getSettingsCacheKey() {
     return [
-      settings.fontMode,
-      settings.customFontName || "",
+      getDefaultFontValue(),
       settings.wrapMode,
       settings.pipeMode,
       settings.letterSpacing,
@@ -635,7 +803,7 @@
     const ckey = `${sk}\0${ovKey}\0${key}\0${text}`;
     if (checkCache.has(ckey)) return checkCache.get(ckey);
 
-    const enText = enData[key] || "";
+    const enText = enData ? enData[key] || "" : "";
     const ctxKey = ov.ctx && engine.DEFAULT_CTX[ov.ctx] ? ov.ctx : engine.guessCtx(key, text, enText);
     const ctxDef = engine.DEFAULT_CTX[ctxKey] || engine.DEFAULT_CTX.dw;
     if (!ctxDef.wrap) {
@@ -668,7 +836,7 @@
     if (lay.overflowY) reasons.push(`строк: ${lay.lines.length}/${ctxDef.lines}`);
     if (lay.overflowX) reasons.push("выходит за ширину");
     const res = { overflow, reason: reasons.join(", "), ctxKey };
-    if (checkCache.size > 2000) checkCache.clear();
+    if (checkCache.size > 20000) checkCache.clear();
     checkCache.set(ckey, res);
     return res;
   }
@@ -696,14 +864,391 @@
     }
   }
 
-  /* ── DT Filter dropdown injection ──────────────────────────── */
+  /* ── Section API Loading & Section-Wide Filtering ──────────── */
+
+  function parseEditorRoute() {
+    const m = location.pathname.match(/\/projects\/([^/]+)\/editor\/([^/?#]+)/);
+    if (!m) return null;
+    return {
+      projectId: m[1],
+      sectionsList: m[2],
+      cacheKey: `${m[1]}:${m[2]}`,
+    };
+  }
+
+  async function loadSectionStrings() {
+    const route = parseEditorRoute();
+    if (!route) return null;
+
+    if (sectionCacheKey === route.cacheKey && Array.isArray(sectionStringsCache)) {
+      return sectionStringsCache;
+    }
+    if (sectionCacheKey === route.cacheKey && sectionLoadingPromise) {
+      return sectionLoadingPromise;
+    }
+
+    sectionCacheKey = route.cacheKey;
+    sectionStringsCache = null;
+
+    sectionLoadingPromise = (async () => {
+      try {
+        let all = [];
+        if (route.sectionsList === "all") {
+          const resp = await fetch(
+            `/api/projects/${route.projectId}/sections?fetch_strings=true&fetch_translations=true&fetch_votes=true&fetch_comments=true`
+          );
+          if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+          const sections = await resp.json();
+          if (Array.isArray(sections)) {
+            for (const sec of sections) {
+              const secId = sec && sec.id;
+              const list = sec && Array.isArray(sec.strings) ? sec.strings : [];
+              for (const s of list) {
+                all.push({ ...s, section_id: secId });
+              }
+            }
+          }
+        } else {
+          const ids = route.sectionsList
+            .split("_")
+            .map((s) => parseInt(s, 16))
+            .filter(Number.isFinite);
+          if (!ids.length) throw new Error("No valid section IDs");
+          const parts = await Promise.all(
+            ids.map(async (secId) => {
+              const resp = await fetch(
+                `/api/projects/${route.projectId}/sections/${secId}/strings?fetch_translations=true&fetch_votes=true`
+              );
+              if (!resp.ok) throw new Error(`HTTP ${resp.status} for section ${secId}`);
+              const list = await resp.json();
+              return Array.isArray(list) ? list.map((s) => ({ ...s, section_id: secId })) : [];
+            })
+          );
+          for (const part of parts) all = all.concat(part);
+        }
+
+        // Assign 1-based display index matching DT
+        all.forEach((s, i) => {
+          s._drIndex = i + 1;
+        });
+
+        if (sectionCacheKey === route.cacheKey) {
+          sectionStringsCache = all;
+        }
+        return all;
+      } catch (err) {
+        console.warn("[DRPreview] loadSectionStrings failed:", err);
+        if (sectionCacheKey === route.cacheKey) {
+          sectionStringsCache = null;
+        }
+        return null;
+      } finally {
+        if (sectionCacheKey === route.cacheKey) {
+          sectionLoadingPromise = null;
+        }
+      }
+    })();
+
+    return sectionLoadingPromise;
+  }
+
+  function findListContainer() {
+    const firstRow = document.querySelector('div[id^="str"]');
+    if (firstRow && firstRow.parentElement) return firstRow.parentElement;
+    const existingList = document.getElementById("dr-section-filter-list");
+    if (existingList && existingList.parentElement) return existingList.parentElement;
+    return null;
+  }
+
+  function findDtPagination() {
+    const uls = document.querySelectorAll("ul.pagination");
+    for (const ul of uls) {
+      if (!ul.closest("#dr-section-pagination")) return ul;
+    }
+    return null;
+  }
+
+  function restoreDtListAndPagination() {
+    const listEl = document.getElementById("dr-section-filter-list");
+    if (listEl) listEl.remove();
+
+    const pgEl = document.getElementById("dr-section-pagination");
+    if (pgEl) pgEl.remove();
+
+    for (const row of document.querySelectorAll('div[id^="str"].dr-row-hidden')) {
+      row.classList.remove("dr-row-hidden");
+    }
+
+    const dtUl = findDtPagination();
+    if (dtUl) dtUl.classList.remove("dr-row-hidden");
+  }
+
+  function getPageSize() {
+    const n = Number(localStorage.getItem("pageSize"));
+    return Number.isFinite(n) && n > 0 ? Math.max(10, Math.min(200, Math.round(n))) : 50;
+  }
+
+  function renderSectionFilterUI(loading) {
+    const container = findListContainer();
+    if (!container) return;
+
+    // Hide DT's original rows
+    for (const row of container.querySelectorAll(':scope > div[id^="str"]')) {
+      toggleClassIfChanged(row, "dr-row-hidden", true);
+    }
+
+    // Hide DT's original pagination
+    const dtUl = findDtPagination();
+    if (dtUl) toggleClassIfChanged(dtUl, "dr-row-hidden", true);
+
+    let listEl = document.getElementById("dr-section-filter-list");
+    if (!listEl || listEl.parentElement !== container) {
+      if (listEl) listEl.remove();
+      listEl = document.createElement("div");
+      listEl.id = "dr-section-filter-list";
+      container.insertBefore(listEl, container.firstChild);
+    }
+    listEl.innerHTML = "";
+
+    if (loading) {
+      const msg = document.createElement("div");
+      msg.className = "dr-sf-status";
+      msg.textContent = "Загрузка и проверка всех строк секции...";
+      listEl.appendChild(msg);
+      const oldPg = document.getElementById("dr-section-pagination");
+      if (oldPg) oldPg.remove();
+      return;
+    }
+
+    const total = filteredStrings.length;
+    const pageSize = getPageSize();
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    if (filteredPage > totalPages) filteredPage = totalPages;
+    if (filteredPage < 1) filteredPage = 1;
+
+    if (total === 0) {
+      const msg = document.createElement("div");
+      msg.className = "dr-sf-status";
+      msg.textContent = "Ничего не найдено по выбранным фильтрам.";
+      listEl.appendChild(msg);
+    } else {
+      const start = (filteredPage - 1) * pageSize;
+      const slice = filteredStrings.slice(start, start + pageSize);
+      const activeId = activeFilteredString ? String(activeFilteredString.id) : "";
+
+      for (const item of slice) {
+        const s = item.s;
+        const row = document.createElement("div");
+        row.className = "row dr-sf-row" + (String(s.id) === activeId ? " dr-sf-active" : "");
+
+        // Left col: original text + key + #index
+        const leftCol = document.createElement("div");
+        leftCol.className = "col";
+        const orig = document.createElement("div");
+        orig.className = "dr-sf-orig";
+        orig.textContent = s.text || "";
+        leftCol.appendChild(orig);
+
+        const meta = document.createElement("div");
+        meta.className = "dr-sf-meta";
+        const keyDiv = document.createElement("span");
+        keyDiv.className = "dr-sf-key";
+        keyDiv.textContent = s.key || "";
+        const idxDiv = document.createElement("span");
+        idxDiv.className = "dr-sf-idx";
+        idxDiv.textContent = `#${s._drIndex || s.id}`;
+        meta.appendChild(keyDiv);
+        meta.appendChild(idxDiv);
+        leftCol.appendChild(meta);
+
+        // Right col: translations + overflow badges
+        const rightCol = document.createElement("div");
+        rightCol.className = "col";
+        const translations = Array.isArray(s.translations) ? s.translations : [];
+        if (translations.length === 0) {
+          const emptyTr = document.createElement("div");
+          emptyTr.className = "dr-sf-idx";
+          emptyTr.textContent = "(нет переводов)";
+          rightCol.appendChild(emptyTr);
+        } else {
+          for (const tr of translations) {
+            const trItem = document.createElement("div");
+            trItem.className = "dr-sf-tr-item";
+            const trCheck = item.trChecks.get(tr) || checkOverflowForText(s.key, tr.text || "");
+            if (trCheck.overflow) {
+              const badge = document.createElement("span");
+              badge.setAttribute("data-dr-overflow-badge", "1");
+              badge.className = "dr-row-overflow-badge";
+              badge.textContent = "⚠ Вылезает";
+              badge.title = trCheck.reason
+                ? `Вылезает (${trCheck.reason})`
+                : "Текст вылезает за пределы окна";
+              trItem.appendChild(badge);
+            }
+            const trText = document.createElement("span");
+            trText.className = "dr-sf-tr-text";
+            trText.textContent = tr.text || "";
+            trItem.appendChild(trText);
+            rightCol.appendChild(trItem);
+          }
+        }
+
+        row.appendChild(leftCol);
+        row.appendChild(rightCol);
+        row.addEventListener("click", () => {
+          activeFilteredString = s;
+          for (const r of listEl.querySelectorAll(".dr-sf-row.dr-sf-active")) {
+            r.classList.remove("dr-sf-active");
+          }
+          row.classList.add("dr-sf-active");
+          previewMode = "translation";
+          selectedVariantIndex = -1;
+          selectedVariantText = "";
+          window.location.hash = String(s.id);
+          debouncedRender(60);
+        });
+        listEl.appendChild(row);
+      }
+    }
+
+    renderSectionPagination(dtUl, total, totalPages);
+  }
+
+  function renderSectionPagination(dtUl, total, totalPages) {
+    const slot = dtUl && dtUl.parentElement;
+    if (!slot) return;
+
+    let wrap = document.getElementById("dr-section-pagination");
+    if (!wrap || wrap.parentElement !== slot) {
+      if (wrap) wrap.remove();
+      wrap = document.createElement("div");
+      wrap.id = "dr-section-pagination";
+      slot.appendChild(wrap);
+    }
+    wrap.innerHTML = "";
+
+    const countBadge = document.createElement("span");
+    countBadge.className = "dr-spg-count";
+    countBadge.textContent = `Найдено: ${total}`;
+    wrap.appendChild(countBadge);
+
+    if (totalPages <= 1) return;
+
+    const ul = document.createElement("ul");
+    ul.className = "pagination pagination-sm";
+
+    function addPageItem(label, targetPage, opts) {
+      const li = document.createElement("li");
+      li.className =
+        "page-item" + (opts && opts.active ? " active" : "") + (opts && opts.disabled ? " disabled" : "");
+      const a = document.createElement("a");
+      a.className = "page-link";
+      a.href = "#";
+      a.textContent = label;
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        if (opts && opts.disabled) return;
+        if (targetPage === filteredPage) return;
+        filteredPage = targetPage;
+        renderSectionFilterUI(false);
+        const listEl = document.getElementById("dr-section-filter-list");
+        if (listEl && listEl.parentElement) listEl.parentElement.scrollTop = 0;
+      });
+      li.appendChild(a);
+      ul.appendChild(li);
+    }
+
+    addPageItem("‹", filteredPage - 1, { disabled: filteredPage <= 1 });
+
+    const windowSize = 9;
+    let start = Math.max(1, filteredPage - Math.floor(windowSize / 2));
+    let end = Math.min(totalPages, start + windowSize - 1);
+    start = Math.max(1, end - windowSize + 1);
+
+    if (start > 1) {
+      addPageItem("1", 1, { active: filteredPage === 1 });
+      if (start > 2) addPageItem("…", filteredPage, { disabled: true });
+    }
+    for (let p = start; p <= end; p++) {
+      addPageItem(String(p), p, { active: p === filteredPage });
+    }
+    if (end < totalPages) {
+      if (end < totalPages - 1) addPageItem("…", filteredPage, { disabled: true });
+      addPageItem(String(totalPages), totalPages, { active: filteredPage === totalPages });
+    }
+
+    addPageItem("›", filteredPage + 1, { disabled: filteredPage >= totalPages });
+    wrap.appendChild(ul);
+  }
+
+  async function applySectionFilter(resetPage) {
+    if (!enData || !fontsData) return;
+
+    if (!isFilterActive()) {
+      filterFallbackMode = false;
+      filteredStrings = [];
+      activeFilteredString = null;
+      restoreDtListAndPagination();
+      checkAllRowsOnPage();
+      return;
+    }
+
+    if (resetPage) filteredPage = 1;
+    const seq = ++sectionFilterSeq;
+
+    // Show loading banner if not yet cached
+    if (!sectionStringsCache) {
+      renderSectionFilterUI(true);
+    }
+
+    await ensureCoreFontsForFilter();
+    const strings = await loadSectionStrings();
+    if (seq !== sectionFilterSeq || !isFilterActive()) return;
+
+    if (!strings) {
+      // Graceful fallback to current-page DOM filtering
+      filterFallbackMode = true;
+      restoreDtListAndPagination();
+      checkAllRowsOnPage();
+      return;
+    }
+
+    filterFallbackMode = false;
+    const nextFiltered = [];
+    for (const s of strings) {
+      const key = s && s.key ? s.key : "";
+      const translations = s && Array.isArray(s.translations) ? s.translations : [];
+      const sampleText = translations.length > 0 && translations[0].text ? translations[0].text : "";
+      const ctxKey = resolveCtxKeyForKey(key, sampleText);
+
+      if (filterTypeEnabled && ctxKey !== filterCtxType) continue;
+
+      const trChecks = new Map();
+      let anyOverflow = false;
+      if (translations.length > 0) {
+        for (const tr of translations) {
+          const res = checkOverflowForText(key, tr.text || "");
+          trChecks.set(tr, res);
+          if (res.overflow) anyOverflow = true;
+        }
+      }
+
+      if (filterOverflowOnly && !anyOverflow) continue;
+      nextFiltered.push({ s, trChecks });
+    }
+
+    filteredStrings = nextFiltered;
+    renderSectionFilterUI(false);
+  }
+
+  /* ── DT Filter dropdown injection (SteamHappy yellow) ──────── */
 
   function findFilterDropdown() {
     const path = document.querySelector('div.dropdown button svg path[d^="M487.976 0H24.028"]');
     return path ? path.closest("div.dropdown") : null;
   }
 
-  function syncFilterDropdown(overflowRowCount) {
+  function syncFilterDropdown() {
     const dd = findFilterDropdown();
     if (!dd) return;
     const menu = dd.querySelector(":scope > form.form-inline > .dropdown-menu");
@@ -725,8 +1270,10 @@
           b.dataset.drResetBound = "1";
           b.addEventListener("click", () => {
             filterOverflowOnly = false;
-            filterCtxType = "all";
-            checkAllRowsOnPage();
+            filterTypeEnabled = false;
+            filterCtxType = "dw";
+            syncFilterDropdown();
+            applySectionFilter(true);
           });
         }
       }
@@ -738,56 +1285,75 @@
       panel.setAttribute("data-dr-filter-panel", "1");
       panel.className = "dr-filter-panel";
 
-      // Overflow checkbox row
+      // Row 1 — Вылезает (NO count, exact DT "Только текущие переводы" markup + SteamHappy yellow)
       const ovGroup = document.createElement("div");
-      ovGroup.className = "input-group";
+      ovGroup.className = "input-group dr-filter-row-yellow";
       ovGroup.style.marginBottom = "5px";
 
       const ovCheckWrap = document.createElement("div");
-      ovCheckWrap.className = "input-group-text";
+      ovCheckWrap.className = "input-group-text dr-filter-yellow-addon";
       const ovCheck = document.createElement("input");
       ovCheck.type = "checkbox";
       ovCheck.className = "form-check-input mt-0";
-      ovCheck.setAttribute("data-dr-filter-overflow", "1");
+      ovCheck.id = "dr-filter-overflow-cb";
       ovCheck.addEventListener("change", () => {
         filterOverflowOnly = ovCheck.checked;
-        checkAllRowsOnPage();
+        applySectionFilter(true);
       });
       ovCheckWrap.appendChild(ovCheck);
 
-      const ovLabel = document.createElement("span");
-      ovLabel.className = "input-group-text dr-filter-overflow-label";
-      ovLabel.setAttribute("data-dr-filter-overflow-label", "1");
+      const ovLabel = document.createElement("small");
+      ovLabel.className = "form-text dr-filter-yellow-label";
+      ovLabel.style.margin = "5px";
+      ovLabel.textContent = "Вылезает";
+      ovLabel.addEventListener("click", () => {
+        ovCheck.checked = !ovCheck.checked;
+        filterOverflowOnly = ovCheck.checked;
+        applySectionFilter(true);
+      });
+
       ovGroup.appendChild(ovCheckWrap);
       ovGroup.appendChild(ovLabel);
 
-      // Context type select row
+      // Row 2 — Тип строки (checkbox on left, NO "Все" option, default "dw")
       const ctxGroup = document.createElement("div");
-      ctxGroup.className = "input-group";
+      ctxGroup.className = "input-group dr-filter-row-yellow";
       ctxGroup.style.marginBottom = "5px";
 
+      const ctxCheckWrap = document.createElement("div");
+      ctxCheckWrap.className = "input-group-text dr-filter-yellow-addon";
+      const ctxCheck = document.createElement("input");
+      ctxCheck.type = "checkbox";
+      ctxCheck.className = "form-check-input mt-0";
+      ctxCheck.id = "dr-filter-type-cb";
+      ctxCheck.addEventListener("change", () => {
+        filterTypeEnabled = ctxCheck.checked;
+        applySectionFilter(true);
+      });
+      ctxCheckWrap.appendChild(ctxCheck);
+
       const ctxLabel = document.createElement("span");
-      ctxLabel.className = "input-group-text";
+      ctxLabel.className = "input-group-text dr-filter-yellow-text";
       ctxLabel.textContent = "Тип строки";
 
       const ctxSelect = document.createElement("select");
-      ctxSelect.className = "form-select";
+      ctxSelect.className = "form-select dr-filter-yellow-select";
       ctxSelect.setAttribute("data-dr-filter-ctx", "1");
-      const allOpt = document.createElement("option");
-      allOpt.value = "all";
-      allOpt.textContent = "Все";
-      ctxSelect.appendChild(allOpt);
       for (const c of CTX_ORDER) {
         const opt = document.createElement("option");
         opt.value = c;
         opt.textContent = CTX_LABELS[c];
         ctxSelect.appendChild(opt);
       }
+      ctxSelect.value = filterCtxType;
       ctxSelect.addEventListener("change", () => {
         filterCtxType = ctxSelect.value;
-        checkAllRowsOnPage();
+        if (filterTypeEnabled) {
+          applySectionFilter(true);
+        }
       });
 
+      ctxGroup.appendChild(ctxCheckWrap);
       ctxGroup.appendChild(ctxLabel);
       ctxGroup.appendChild(ctxSelect);
 
@@ -801,12 +1367,14 @@
       }
     }
 
-    const ovCheckEl = panel.querySelector("[data-dr-filter-overflow]");
+    const ovCheckEl = panel.querySelector("#dr-filter-overflow-cb");
     if (ovCheckEl && ovCheckEl.checked !== filterOverflowOnly) {
       ovCheckEl.checked = filterOverflowOnly;
     }
-    const ovLabelEl = panel.querySelector("[data-dr-filter-overflow-label]");
-    setTextIfChanged(ovLabelEl, `Вылезает (${overflowRowCount})`);
+    const ctxCheckEl = panel.querySelector("#dr-filter-type-cb");
+    if (ctxCheckEl && ctxCheckEl.checked !== filterTypeEnabled) {
+      ctxCheckEl.checked = filterTypeEnabled;
+    }
     const ctxSelectEl = panel.querySelector("[data-dr-filter-ctx]");
     if (ctxSelectEl && ctxSelectEl.value !== filterCtxType) {
       ctxSelectEl.value = filterCtxType;
@@ -815,14 +1383,24 @@
 
   function checkAllRowsOnPage() {
     if (!enData || !fontsData) return;
-    const rows = document.querySelectorAll('div[id^="str"]');
-    let overflowRowCount = 0;
 
+    // When section-wide filter is active and NOT in fallback mode, keep DT rows hidden & badges only on our list
+    if (isFilterActive() && !filterFallbackMode) {
+      const listEl = document.getElementById("dr-section-filter-list");
+      const pgEl = document.getElementById("dr-section-pagination");
+      if (!listEl || !pgEl) {
+        renderSectionFilterUI(!!sectionLoadingPromise && !sectionStringsCache);
+      }
+      syncFilterDropdown();
+      return;
+    }
+
+    const rows = document.querySelectorAll('div[id^="str"]');
     for (const row of rows) {
       const keyEl = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
       const rowKey = keyEl && keyEl.textContent ? keyEl.textContent.trim() : "";
       if (!rowKey) {
-        const hide = filterOverflowOnly || filterCtxType !== "all";
+        const hide = filterOverflowOnly || filterTypeEnabled;
         toggleClassIfChanged(row, "dr-row-hidden", hide);
         continue;
       }
@@ -831,8 +1409,7 @@
       const transCol = cols[cols.length - 1];
       if (!transCol) {
         const rowCtx = resolveCtxKeyForKey(rowKey, "");
-        const hide =
-          filterOverflowOnly || (filterCtxType !== "all" && rowCtx !== filterCtxType);
+        const hide = filterOverflowOnly || (filterTypeEnabled && rowCtx !== filterCtxType);
         toggleClassIfChanged(row, "dr-row-hidden", hide);
         continue;
       }
@@ -852,26 +1429,25 @@
       }
 
       const rowCtx = resolveCtxKeyForKey(rowKey, sampleText);
-      if (rowHasOverflow) overflowRowCount++;
-
       const hideByOverflow = filterOverflowOnly && !rowHasOverflow;
-      const hideByCtx = filterCtxType !== "all" && rowCtx !== filterCtxType;
+      const hideByCtx = filterTypeEnabled && rowCtx !== filterCtxType;
       toggleClassIfChanged(row, "dr-row-hidden", hideByOverflow || hideByCtx);
     }
 
-    lastOverflowRowCount = overflowRowCount;
-    syncFilterDropdown(overflowRowCount);
+    syncFilterDropdown();
   }
 
-  /* ── Purple Settings Button + In-Page Settings Modal ───────── */
+  /* ── Yellow Settings Button + Full In-Page Settings View ───── */
 
   function findDtSettingsButton() {
-    const header = document.querySelector(
-      ".bg-white.py-1.border-bottom.d-flex.flex-wrap.justify-content-between.container-fluid"
-    );
+    const header = findHeaderBar();
     const scope = header || document;
-    const path = scope.querySelector('button svg path[d^="M487.4 315.7"]');
-    return path ? path.closest("button") : null;
+    const paths = scope.querySelectorAll('button svg path[d^="M487.4 315.7"]');
+    for (const p of paths) {
+      const btn = p.closest("button");
+      if (btn && !btn.hasAttribute("data-dr-settings-btn")) return btn;
+    }
+    return null;
   }
 
   function createCogSvg() {
@@ -893,6 +1469,14 @@
   function syncSettingsButton() {
     const dtBtn = findDtSettingsButton();
     if (!dtBtn) return;
+
+    if (dtBtn.dataset.drCloseHooked !== "1") {
+      dtBtn.dataset.drCloseHooked = "1";
+      dtBtn.addEventListener("click", () => {
+        if (settingsPageOpen) closeSettingsPage();
+      });
+    }
+
     const spanWrap = dtBtn.parentElement;
     const container = spanWrap && spanWrap.parentElement;
     if (!container) return;
@@ -903,15 +1487,20 @@
       btn.type = "button";
       btn.setAttribute("data-dr-settings-btn", "1");
       btn.className = "btn dr-dt-settings-btn";
-      btn.title = "Настройки предпросмотра DELTARUNE";
+      btn.title = "Настройки предпросмотра";
       btn.appendChild(createCogSvg());
       btn.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
-        openSettingsModal();
+        if (settingsPageOpen) {
+          closeSettingsPage();
+        } else {
+          openSettingsPage();
+        }
       });
       container.insertBefore(btn, spanWrap);
     }
+    toggleClassIfChanged(btn, "dr-dt-settings-btn-active", settingsPageOpen);
   }
 
   function readFileAsDataUrl(file) {
@@ -923,7 +1512,7 @@
     });
   }
 
-  function setModalStatus(el, text, kind) {
+  function setSettingsStatus(el, text, kind) {
     if (!el) return;
     el.textContent = text;
     el.classList.remove("ok", "error");
@@ -931,138 +1520,249 @@
     if (kind === "error") el.classList.add("error");
   }
 
-  function updateModalOverrideCount() {
-    if (modalRefs && modalRefs.overrideCount) {
+  function updateSettingsPageOverrideCount() {
+    if (settingsPageRefs && settingsPageRefs.overrideCount) {
       const n = Object.keys(keyOverrides || {}).length;
-      modalRefs.overrideCount.textContent = `Сохранено настроек строк: ${n}`;
+      settingsPageRefs.overrideCount.textContent = `Сохранено настроек строк: ${n}`;
     }
   }
 
-  function syncModalFields() {
-    if (!modalRefs) return;
-    modalRefs.fontRadios.forEach((r) => {
-      r.checked = r.value === settings.fontMode;
-    });
-    modalRefs.customSection.classList.toggle("dr-hidden", settings.fontMode !== "custom");
-    if (settings.customFontName) {
-      setModalStatus(modalRefs.fontStatus, `Загружен: ${settings.customFontName}`, "ok");
-    } else {
-      setModalStatus(modalRefs.fontStatus, "Шрифт не выбран", "");
-    }
-    modalRefs.wrapMode.value = settings.wrapMode || "px";
-    modalRefs.letterSpacing.value = settings.letterSpacing || 0;
-    modalRefs.showEnRef.checked = !!settings.showEnRef;
-    updateModalOverrideCount();
-  }
-
-  function closeSettingsModal() {
-    if (modalEl && modalEl.isConnected) {
-      modalEl.remove();
-    }
-    modalEl = null;
-    modalRefs = null;
-  }
-
-  function buildSettingsModal() {
-    const overlay = document.createElement("div");
-    overlay.id = "dr-settings-modal";
-    overlay.setAttribute("data-dr-settings-modal", "1");
-
-    const card = document.createElement("div");
-    card.className = "dr-modal-card";
-
-    // Header
-    const header = document.createElement("div");
-    header.className = "dr-modal-header";
-    const title = document.createElement("h3");
-    title.className = "dr-modal-title";
-    title.textContent = "Настройки DELTARUNE Preview";
-    const closeBtn = document.createElement("button");
-    closeBtn.type = "button";
-    closeBtn.className = "dr-modal-close";
-    closeBtn.textContent = "×";
-    closeBtn.title = "Закрыть";
-    closeBtn.addEventListener("click", closeSettingsModal);
-    header.appendChild(title);
-    header.appendChild(closeBtn);
-    card.appendChild(header);
-
-    // Font mode section
-    const fontSec = document.createElement("div");
-    fontSec.className = "dr-modal-section";
-    const fontLabel = document.createElement("div");
-    fontLabel.className = "dr-modal-label";
-    fontLabel.textContent = "Режим шрифта";
-    fontSec.appendChild(fontLabel);
-
-    const fontModes = [
-      ["ttf", "Шрифты DeltaruneRus TTF (по умолчанию)"],
+  function populateDefaultFontSelect(selectEl) {
+    if (!selectEl) return;
+    selectEl.innerHTML = "";
+    const opts = [
+      ["ttf", "Авто (шрифты DeltaruneRus)"],
       ["operator", "8-bit Operator Plus"],
-      ["custom", "Свой шрифт (.ttf / .otf / .woff / .woff2)"],
+      ...settings.customFonts.map((f) => [`custom:${f.id}`, `Свой: ${f.name}`]),
       ["bitmap", "Растровые шрифты LineChecker"],
     ];
-    const fontRadios = [];
-    for (const [val, labelText] of fontModes) {
-      const lbl = document.createElement("label");
-      lbl.className = "dr-modal-radio";
-      const inp = document.createElement("input");
-      inp.type = "radio";
-      inp.name = "dr-modal-font-mode";
-      inp.value = val;
-      inp.addEventListener("change", async () => {
-        if (!inp.checked) return;
-        settings.fontMode = val;
-        measureCtxCache.clear();
-        checkCache.clear();
-        await ext.storage.local.set({ fontMode: val });
-        syncModalFields();
-        await ensureVectorFont();
-        render();
-      });
-      lbl.appendChild(inp);
-      lbl.appendChild(document.createTextNode(labelText));
-      fontSec.appendChild(lbl);
-      fontRadios.push(inp);
+    for (const [v, l] of opts) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = l;
+      selectEl.appendChild(opt);
+    }
+    selectEl.value = getDefaultFontValue();
+  }
+
+  function renderSettingsCustomFontsList(listEl) {
+    if (!listEl) return;
+    listEl.innerHTML = "";
+    if (!settings.customFonts.length) {
+      const empty = document.createElement("div");
+      empty.className = "dr-sp-empty";
+      empty.textContent = "Свои шрифты не загружены";
+      listEl.appendChild(empty);
+      return;
+    }
+    for (const f of settings.customFonts) {
+      const row = document.createElement("div");
+      row.className = "dr-sp-font-row";
+      const name = document.createElement("span");
+      name.className = "dr-sp-font-name";
+      name.textContent = f.name;
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "btn btn-sm btn-outline-danger";
+      delBtn.textContent = "Удалить";
+      delBtn.addEventListener("click", () => removeCustomFont(f.id));
+      row.appendChild(name);
+      row.appendChild(delBtn);
+      listEl.appendChild(row);
+    }
+  }
+
+  async function removeCustomFont(id) {
+    const cached = loadedCustomFaces.get(id);
+    if (cached) {
+      document.fonts.delete(cached.face);
+      loadedCustomFaces.delete(id);
     }
 
-    const customSection = document.createElement("div");
-    customSection.className = "dr-hidden";
-    customSection.style.marginTop = "6px";
-    customSection.style.display = "flex";
-    customSection.style.flexDirection = "column";
-    customSection.style.gap = "6px";
+    const ref = `custom:${id}`;
+    const nextFonts = settings.customFonts.filter((f) => f.id !== id);
+    let nextDefault = settings.defaultFont;
+    if (nextDefault === ref) nextDefault = "ttf";
+    const nextMode = fontModeFromDefaultFont(nextDefault);
+
+    const nextOverrides = { ...keyOverrides };
+    let overridesChanged = false;
+    for (const [k, v] of Object.entries(nextOverrides)) {
+      if (v && (v.font === ref || (v.font === "custom" && nextFonts.length === 0))) {
+        const entry = { ...v };
+        delete entry.font;
+        if (Object.keys(entry).length > 0) nextOverrides[k] = entry;
+        else delete nextOverrides[k];
+        overridesChanged = true;
+      }
+    }
+
+    if (fontOverride === ref || (fontOverride === "custom" && nextFonts.length === 0)) {
+      fontOverride = "auto";
+    }
+
+    settings.customFonts = nextFonts;
+    settings.defaultFont = nextDefault;
+    settings.fontMode = nextMode;
+    keyOverrides = nextOverrides;
+    measureCtxCache.clear();
+    checkCache.clear();
+
+    const toSave = {
+      customFonts: nextFonts,
+      defaultFont: nextDefault,
+      fontMode: nextMode,
+    };
+    if (overridesChanged) toSave.keyOverrides = nextOverrides;
+
+    try {
+      await ext.storage.local.set(toSave);
+    } catch (err) {
+      console.warn("[DRPreview] removeCustomFont storage error:", err);
+    }
+
+    syncSettingsPageFields();
+    if (settingsPageRefs && settingsPageRefs.fontStatus) {
+      setSettingsStatus(settingsPageRefs.fontStatus, "Шрифт удалён", "");
+    }
+    if (isFilterActive()) applySectionFilter(false);
+    debouncedRender(60);
+  }
+
+  function syncSettingsPageFields() {
+    if (!settingsPageRefs) return;
+    populateDefaultFontSelect(settingsPageRefs.defaultFont);
+    renderSettingsCustomFontsList(settingsPageRefs.fontsList);
+    settingsPageRefs.wrapMode.value = settings.wrapMode || "px";
+    settingsPageRefs.letterSpacing.value = settings.letterSpacing || 0;
+    updateSettingsPageOverrideCount();
+  }
+
+  function hideDtSiblingsForSettings() {
+    const header = findHeaderBar();
+    const root = findMainAppRoot();
+    if (!root || !header) return;
+    let passedHeader = false;
+    for (const child of Array.from(root.children)) {
+      if (child === header) {
+        passedHeader = true;
+        continue;
+      }
+      if (!passedHeader) continue;
+      if (child.id === "dr-settings-page") continue;
+      toggleClassIfChanged(child, "dr-dt-hidden-for-settings", true);
+    }
+  }
+
+  function restoreDtSiblingsAfterSettings() {
+    for (const el of document.querySelectorAll(".dr-dt-hidden-for-settings")) {
+      el.classList.remove("dr-dt-hidden-for-settings");
+    }
+  }
+
+  function closeSettingsPage() {
+    settingsPageOpen = false;
+    if (settingsPageEl && settingsPageEl.isConnected) {
+      settingsPageEl.remove();
+    }
+    settingsPageEl = null;
+    settingsPageRefs = null;
+    restoreDtSiblingsAfterSettings();
+    syncSettingsButton();
+  }
+
+  function buildSettingsPage() {
+    const page = document.createElement("div");
+    page.id = "dr-settings-page";
+    page.setAttribute("data-dr-settings-page", "1");
+
+    // Back button
+    const backRow = document.createElement("div");
+    backRow.className = "dr-sp-back-row";
+    const backBtn = document.createElement("button");
+    backBtn.type = "button";
+    backBtn.className = "dr-sp-back-btn";
+    backBtn.textContent = "← Вернуться в редактор";
+    backBtn.addEventListener("click", closeSettingsPage);
+    backRow.appendChild(backBtn);
+    page.appendChild(backRow);
+
+    // Heading
+    const heading = document.createElement("h2");
+    heading.className = "dr-sp-title";
+    heading.textContent = "Настройки предпросмотра";
+    page.appendChild(heading);
+
+    const form = document.createElement("form");
+    form.addEventListener("submit", (e) => e.preventDefault());
+
+    // Row 1: Шрифт по умолчанию
+    const defFontGroup = document.createElement("div");
+    defFontGroup.className = "row mb-3";
+    const defFontLbl = document.createElement("label");
+    defFontLbl.className = "form-label col-form-label col-sm-5";
+    defFontLbl.textContent = "Шрифт по умолчанию";
+    const defFontCol = document.createElement("div");
+    defFontCol.className = "col-sm-7";
+    const defaultFont = document.createElement("select");
+    defaultFont.className = "form-select";
+    defaultFont.addEventListener("change", async () => {
+      settings.defaultFont = defaultFont.value;
+      settings.fontMode = fontModeFromDefaultFont(settings.defaultFont);
+      measureCtxCache.clear();
+      checkCache.clear();
+      await ext.storage.local.set({
+        defaultFont: settings.defaultFont,
+        fontMode: settings.fontMode,
+      });
+      await ensureVectorFont();
+      if (isFilterActive()) applySectionFilter(false);
+      debouncedRender(60);
+    });
+    defFontCol.appendChild(defaultFont);
+    defFontGroup.appendChild(defFontLbl);
+    defFontGroup.appendChild(defFontCol);
+    form.appendChild(defFontGroup);
+
+    // Row 2: Свои шрифты
+    const customGroup = document.createElement("div");
+    customGroup.className = "row mb-4";
+    const customLbl = document.createElement("div");
+    customLbl.className = "form-label col-form-label col-sm-5";
+    customLbl.textContent = "Свои шрифты (.ttf / .otf / .woff / .woff2)";
+    const customCol = document.createElement("div");
+    customCol.className = "col-sm-7";
 
     const fontFile = document.createElement("input");
     fontFile.type = "file";
     fontFile.accept = ".ttf,.otf,.woff,.woff2";
-    fontFile.className = "dr-modal-file";
+    fontFile.className = "form-control";
+
+    const fontsList = document.createElement("div");
+    fontsList.className = "dr-sp-font-list";
 
     const fontStatus = document.createElement("div");
-    fontStatus.className = "dr-modal-status";
-
-    const removeFontBtn = document.createElement("button");
-    removeFontBtn.type = "button";
-    removeFontBtn.className = "dr-modal-btn dr-modal-btn-danger";
-    removeFontBtn.style.alignSelf = "flex-start";
-    removeFontBtn.textContent = "Удалить шрифт";
+    fontStatus.className = "dr-sp-status";
 
     fontFile.addEventListener("change", async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       if (file.size > 3 * 1024 * 1024) {
-        setModalStatus(fontStatus, "⚠ Файл слишком большой (макс. 3 МБ)", "error");
+        setSettingsStatus(fontStatus, "⚠ Файл слишком большой (макс. 3 МБ)", "error");
         fontFile.value = "";
         return;
       }
 
+      const id = Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+      const family = "DRCustom_" + id;
       let validatedFace;
       try {
         const buf = await file.arrayBuffer();
-        validatedFace = new FontFace("DRCustomFont", buf);
+        validatedFace = new FontFace(family, buf);
         await validatedFace.load();
       } catch (err) {
         console.warn("[DRPreview] invalid custom font:", err);
-        setModalStatus(
+        setSettingsStatus(
           fontStatus,
           "⚠ Не удалось загрузить шрифт (файл повреждён или формат не поддерживается)",
           "error"
@@ -1076,84 +1776,51 @@
         dataUrl = await readFileAsDataUrl(file);
       } catch (err) {
         console.warn("[DRPreview] font read error:", err);
-        setModalStatus(fontStatus, "⚠ Ошибка чтения файла шрифта", "error");
+        setSettingsStatus(fontStatus, "⚠ Ошибка чтения файла шрифта", "error");
         fontFile.value = "";
         return;
       }
 
+      const nextFonts = [...settings.customFonts, { id, name: file.name, dataUrl }];
       try {
-        await ext.storage.local.set({
-          customFontName: file.name,
-          customFontDataUrl: dataUrl,
-          fontMode: "custom",
-        });
+        await ext.storage.local.set({ customFonts: nextFonts });
       } catch (err) {
         console.warn("[DRPreview] storage quota error:", err);
-        setModalStatus(fontStatus, "⚠ Не удалось сохранить шрифт (превышен лимит хранилища)", "error");
+        setSettingsStatus(
+          fontStatus,
+          "⚠ Не удалось сохранить шрифт (превышен лимит хранилища)",
+          "error"
+        );
         fontFile.value = "";
         return;
       }
 
-      if (activeCustomFace) {
-        document.fonts.delete(activeCustomFace);
-        activeCustomFace = null;
-      }
       document.fonts.add(validatedFace);
-      activeCustomFace = validatedFace;
-      customFontLoaded = true;
-      settings.customFontName = file.name;
-      settings.customFontDataUrl = dataUrl;
-      settings.fontMode = "custom";
-      measureCtxCache.clear();
-      checkCache.clear();
-      syncModalFields();
-      render();
-    });
-
-    removeFontBtn.addEventListener("click", async () => {
-      if (activeCustomFace) {
-        document.fonts.delete(activeCustomFace);
-        activeCustomFace = null;
-      }
-      customFontLoaded = false;
+      loadedCustomFaces.set(id, { face: validatedFace, family, dataUrl });
+      settings.customFonts = nextFonts;
       fontFile.value = "";
-      settings.customFontName = "";
-      settings.customFontDataUrl = "";
-      settings.fontMode = "ttf";
-      if (fontOverride === "custom") {
-        fontOverride = "auto";
-        await persistCurrentKeyOverride(lastKey);
-      }
-      measureCtxCache.clear();
-      checkCache.clear();
-      try {
-        await ext.storage.local.set({
-          customFontName: "",
-          customFontDataUrl: "",
-          fontMode: "ttf",
-        });
-      } catch (err) {
-        console.warn("[DRPreview] removeFont error:", err);
-      }
-      syncModalFields();
-      setModalStatus(fontStatus, "Шрифт удалён", "");
-      render();
+      syncSettingsPageFields();
+      setSettingsStatus(fontStatus, `Добавлен шрифт: ${file.name}`, "ok");
+      debouncedRender(60);
     });
 
-    customSection.appendChild(fontFile);
-    customSection.appendChild(fontStatus);
-    customSection.appendChild(removeFontBtn);
-    fontSec.appendChild(customSection);
-    card.appendChild(fontSec);
+    customCol.appendChild(fontFile);
+    customCol.appendChild(fontsList);
+    customCol.appendChild(fontStatus);
+    customGroup.appendChild(customLbl);
+    customGroup.appendChild(customCol);
+    form.appendChild(customGroup);
 
-    // Wrap mode section
-    const wrapSec = document.createElement("div");
-    wrapSec.className = "dr-modal-section";
-    const wrapLabel = document.createElement("div");
-    wrapLabel.className = "dr-modal-label";
-    wrapLabel.textContent = "Режим переноса";
+    // Row 3: Режим переноса
+    const wrapGroup = document.createElement("div");
+    wrapGroup.className = "row mb-3";
+    const wrapLbl = document.createElement("label");
+    wrapLbl.className = "form-label col-form-label col-sm-5";
+    wrapLbl.textContent = "Режим переноса";
+    const wrapCol = document.createElement("div");
+    wrapCol.className = "col-sm-7";
     const wrapMode = document.createElement("select");
-    wrapMode.className = "dr-modal-input";
+    wrapMode.className = "form-select";
     for (const [v, t] of [
       ["px", "По пикселям (px)"],
       ["chars", "По символам (chars)"],
@@ -1167,21 +1834,25 @@
       settings.wrapMode = wrapMode.value;
       checkCache.clear();
       await ext.storage.local.set({ wrapMode: settings.wrapMode });
-      render();
+      if (isFilterActive()) applySectionFilter(false);
+      debouncedRender(60);
     });
-    wrapSec.appendChild(wrapLabel);
-    wrapSec.appendChild(wrapMode);
-    card.appendChild(wrapSec);
+    wrapCol.appendChild(wrapMode);
+    wrapGroup.appendChild(wrapLbl);
+    wrapGroup.appendChild(wrapCol);
+    form.appendChild(wrapGroup);
 
-    // Letter spacing section
-    const lsSec = document.createElement("div");
-    lsSec.className = "dr-modal-section";
-    const lsLabel = document.createElement("div");
-    lsLabel.className = "dr-modal-label";
-    lsLabel.textContent = "Межбуквенный интервал (-4..8)";
+    // Row 4: Межбуквенный интервал
+    const lsGroup = document.createElement("div");
+    lsGroup.className = "row mb-4";
+    const lsLbl = document.createElement("label");
+    lsLbl.className = "form-label col-form-label col-sm-5";
+    lsLbl.textContent = "Межбуквенный интервал (-4..8)";
+    const lsCol = document.createElement("div");
+    lsCol.className = "col-sm-4";
     const letterSpacing = document.createElement("input");
     letterSpacing.type = "number";
-    letterSpacing.className = "dr-modal-input";
+    letterSpacing.className = "form-control";
     letterSpacing.min = "-4";
     letterSpacing.max = "8";
     letterSpacing.step = "1";
@@ -1190,53 +1861,43 @@
       settings.letterSpacing = Number.isFinite(n) ? Math.max(-4, Math.min(8, n)) : 0;
       checkCache.clear();
       await ext.storage.local.set({ letterSpacing: settings.letterSpacing });
-      render();
+      if (isFilterActive()) applySectionFilter(false);
+      debouncedRender(60);
     });
-    lsSec.appendChild(lsLabel);
-    lsSec.appendChild(letterSpacing);
-    card.appendChild(lsSec);
+    lsCol.appendChild(letterSpacing);
+    lsGroup.appendChild(lsLbl);
+    lsGroup.appendChild(lsCol);
+    form.appendChild(lsGroup);
 
-    // Show EN ref checkbox
-    const enSec = document.createElement("div");
-    enSec.className = "dr-modal-section";
-    const enLbl = document.createElement("label");
-    enLbl.className = "dr-modal-checkbox";
-    const showEnRef = document.createElement("input");
-    showEnRef.type = "checkbox";
-    showEnRef.addEventListener("change", async () => {
-      settings.showEnRef = showEnRef.checked;
-      await ext.storage.local.set({ showEnRef: settings.showEnRef });
-      render();
-    });
-    enLbl.appendChild(showEnRef);
-    enLbl.appendChild(document.createTextNode("Показывать оригинал EN под превью"));
-    enSec.appendChild(enLbl);
-    card.appendChild(enSec);
+    // Row 5: Экспорт / Импорт типов строк и выбора шрифтов (JSON)
+    const ioGroup = document.createElement("div");
+    ioGroup.className = "row mb-3";
+    const ioLbl = document.createElement("div");
+    ioLbl.className = "form-label col-form-label col-sm-5";
+    ioLbl.textContent = "Типы строк и шрифты (JSON)";
+    const ioCol = document.createElement("div");
+    ioCol.className = "col-sm-7";
 
-    // Export / Import overrides section
-    const ioSec = document.createElement("div");
-    ioSec.className = "dr-modal-section";
-    const ioLabel = document.createElement("div");
-    ioLabel.className = "dr-modal-label";
-    ioLabel.textContent = "Экспорт / Импорт типов строк и шрифтов";
     const overrideCount = document.createElement("div");
-    overrideCount.className = "dr-modal-status";
+    overrideCount.className = "dr-sp-status";
+    overrideCount.style.marginTop = "0";
+    overrideCount.style.marginBottom = "8px";
 
     const btnRow = document.createElement("div");
-    btnRow.className = "dr-modal-btn-row";
+    btnRow.className = "dr-sp-btn-row";
 
     const exportBtn = document.createElement("button");
     exportBtn.type = "button";
-    exportBtn.className = "dr-modal-btn";
+    exportBtn.className = "btn dr-sp-btn-yellow";
     exportBtn.textContent = "Экспортировать JSON";
     exportBtn.addEventListener("click", () => {
       const payload = {
         version: 1,
         settings: {
           fontMode: settings.fontMode,
+          defaultFont: getDefaultFontValue(),
           wrapMode: settings.wrapMode,
           letterSpacing: settings.letterSpacing,
-          showEnRef: settings.showEnRef,
         },
         keyOverrides,
       };
@@ -1249,11 +1910,11 @@
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setModalStatus(ioStatus, "Экспортировано в deltarune-preview-overrides.json", "ok");
+      setSettingsStatus(ioStatus, "Экспортировано в deltarune-preview-overrides.json", "ok");
     });
 
     const importLabel = document.createElement("label");
-    importLabel.className = "dr-modal-btn dr-modal-btn-secondary";
+    importLabel.className = "btn btn-outline-secondary";
     importLabel.textContent = "Импортировать JSON";
     const importInput = document.createElement("input");
     importInput.type = "file";
@@ -1273,23 +1934,28 @@
         const toSave = { keyOverrides };
         if (parsed.settings && typeof parsed.settings === "object") {
           for (const [k, v] of Object.entries(parsed.settings)) {
-            if (v !== undefined) {
+            if (v !== undefined && k !== "showEnRef") {
               settings[k] = v;
               toSave[k] = v;
             }
+          }
+          if (parsed.settings.defaultFont) {
+            settings.fontMode = fontModeFromDefaultFont(parsed.settings.defaultFont);
+            toSave.fontMode = settings.fontMode;
           }
         }
         await ext.storage.local.set(toSave);
         if (lastKey) loadOverridesIntoState(lastKey);
         measureCtxCache.clear();
         checkCache.clear();
-        syncModalFields();
-        setModalStatus(ioStatus, `Импортировано переопределений: ${importedCount}`, "ok");
+        syncSettingsPageFields();
+        setSettingsStatus(ioStatus, `Импортировано переопределений: ${importedCount}`, "ok");
         await ensureVectorFont();
-        render();
+        if (isFilterActive()) applySectionFilter(false);
+        debouncedRender(60);
       } catch (err) {
         console.warn("[DRPreview] import error:", err);
-        setModalStatus(ioStatus, `⚠ Ошибка импорта: ${err.message || err}`, "error");
+        setSettingsStatus(ioStatus, `⚠ Ошибка импорта: ${err.message || err}`, "error");
       } finally {
         importInput.value = "";
       }
@@ -1298,8 +1964,8 @@
 
     const resetBtn = document.createElement("button");
     resetBtn.type = "button";
-    resetBtn.className = "dr-modal-btn dr-modal-btn-danger";
-    resetBtn.textContent = "Сбросить все переопределения";
+    resetBtn.className = "btn btn-outline-danger";
+    resetBtn.textContent = "Сбросить переопределения";
     resetBtn.addEventListener("click", async () => {
       if (!confirm("Сбросить все сохранённые типы строк, портреты и шрифты?")) return;
       keyOverrides = {};
@@ -1308,52 +1974,64 @@
       fontOverride = "auto";
       checkCache.clear();
       await ext.storage.local.set({ keyOverrides: {} });
-      syncModalFields();
-      setModalStatus(ioStatus, "Все переопределения сброшены", "ok");
-      render();
+      syncSettingsPageFields();
+      setSettingsStatus(ioStatus, "Все переопределения сброшены", "ok");
+      if (isFilterActive()) applySectionFilter(false);
+      debouncedRender(60);
     });
 
     const ioStatus = document.createElement("div");
-    ioStatus.className = "dr-modal-status";
+    ioStatus.className = "dr-sp-status";
 
     btnRow.appendChild(exportBtn);
     btnRow.appendChild(importLabel);
     btnRow.appendChild(resetBtn);
+    ioCol.appendChild(overrideCount);
+    ioCol.appendChild(btnRow);
+    ioCol.appendChild(ioStatus);
+    ioGroup.appendChild(ioLbl);
+    ioGroup.appendChild(ioCol);
+    form.appendChild(ioGroup);
 
-    ioSec.appendChild(ioLabel);
-    ioSec.appendChild(overrideCount);
-    ioSec.appendChild(btnRow);
-    ioSec.appendChild(ioStatus);
-    card.appendChild(ioSec);
+    page.appendChild(form);
 
-    overlay.appendChild(card);
-    overlay.addEventListener("click", (e) => {
-      if (e.target === overlay) closeSettingsModal();
-    });
-
-    modalRefs = {
-      fontRadios,
-      customSection,
+    settingsPageRefs = {
+      defaultFont,
+      fontsList,
       fontStatus,
       wrapMode,
       letterSpacing,
-      showEnRef,
       overrideCount,
     };
 
-    return overlay;
+    return page;
   }
 
-  function openSettingsModal() {
-    closeSettingsModal();
-    modalEl = buildSettingsModal();
-    document.body.appendChild(modalEl);
-    syncModalFields();
-    if (!modalEscBound) {
-      modalEscBound = true;
+  function openSettingsPage() {
+    const header = findHeaderBar();
+    const root = findMainAppRoot();
+    if (!header || !root) return;
+
+    settingsPageOpen = true;
+    hideDtSiblingsForSettings();
+
+    if (settingsPageEl && settingsPageEl.isConnected) {
+      settingsPageEl.remove();
+    }
+    settingsPageEl = buildSettingsPage();
+    if (header.nextSibling) {
+      root.insertBefore(settingsPageEl, header.nextSibling);
+    } else {
+      root.appendChild(settingsPageEl);
+    }
+    syncSettingsPageFields();
+    syncSettingsButton();
+
+    if (!settingsEscBound) {
+      settingsEscBound = true;
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && modalEl) {
-          closeSettingsModal();
+        if (e.key === "Escape" && settingsPageOpen) {
+          closeSettingsPage();
         }
       });
     }
@@ -1367,10 +2045,8 @@
       ["auto", `Авто (${autoFontName || "fnt_main"})`],
       ...Object.keys(bundled).map((fk) => [fk, getBundledFontLabel(fk, bundled[fk])]),
       ["operator", "8-bit Operator Plus"],
+      ...settings.customFonts.map((f) => [`custom:${f.id}`, `Свой: ${f.name}`]),
     ];
-    if (settings.customFontDataUrl) {
-      desired.push(["custom", `Свой (${settings.customFontName || "шрифт"})`]);
-    }
 
     const sig = desired.map(([v, l]) => `${v}=${l}`).join("\n");
     if (fontSelect.dataset.drSig === sig) return;
@@ -1421,6 +2097,7 @@
     ctxSelect.addEventListener("change", async () => {
       ctxOverride = ctxSelect.value;
       await persistCurrentKeyOverride(lastKey);
+      if (isFilterActive()) applySectionFilter(false);
       render();
     });
 
@@ -1440,6 +2117,7 @@
     faceSelect.addEventListener("change", async () => {
       faceOverride = faceSelect.value;
       await persistCurrentKeyOverride(lastKey);
+      if (isFilterActive()) applySectionFilter(false);
       render();
     });
 
@@ -1450,6 +2128,7 @@
     fontSelect.addEventListener("change", async () => {
       fontOverride = fontSelect.value;
       await persistCurrentKeyOverride(lastKey);
+      if (isFilterActive()) applySectionFilter(false);
       render();
     });
 
@@ -1470,15 +2149,6 @@
     bottomBar.appendChild(controls);
     root.appendChild(bottomBar);
 
-    // 3. Footer (EN ref)
-    const footer = document.createElement("div");
-    footer.className = "dr-footer";
-    footer.style.display = "none";
-    const enRef = document.createElement("div");
-    enRef.className = "dr-enref";
-    footer.appendChild(enRef);
-    root.appendChild(footer);
-
     return {
       root,
       badge,
@@ -1488,8 +2158,6 @@
       collapseBtn,
       canvasWrap,
       canvas,
-      footer,
-      enRef,
     };
   }
 
@@ -1554,8 +2222,13 @@
     }
 
     populateFontSelect(refs.fontSelect, ctxDef.font);
+    const validCustom = resolveCustomIdFromToken(fontOverride);
     const desiredFontVal =
-      fontOverride === "custom" && !settings.customFontDataUrl ? "auto" : fontOverride;
+      (fontOverride === "custom" || fontOverride.startsWith("custom:")) && !validCustom
+        ? "auto"
+        : fontOverride === "custom" && validCustom
+          ? `custom:${validCustom}`
+          : fontOverride;
     if (refs.fontSelect.value !== desiredFontVal) {
       refs.fontSelect.value = desiredFontVal;
     }
@@ -1577,13 +2250,6 @@
       fontKey: fi.fontKey,
       settings: settings,
     });
-
-    if (settings.showEnRef && enText && !settings.collapsed) {
-      if (refs.footer.style.display !== "") refs.footer.style.display = "";
-      setTextIfChanged(refs.enRef, "EN: " + enText);
-    } else if (refs.footer.style.display !== "none") {
-      refs.footer.style.display = "none";
-    }
   }
 
   /* ── Main render (in-place update) ─────────────────────────── */
@@ -1609,12 +2275,24 @@
   }
 
   function checkNavigation() {
-    if (location.href !== lastUrl) {
+    if (location.pathname !== lastPathname) {
+      lastPathname = location.pathname;
       lastUrl = location.href;
       filterOverflowOnly = false;
-      filterCtxType = "all";
+      filterTypeEnabled = false;
+      filterCtxType = "dw";
+      filteredStrings = [];
+      filteredPage = 1;
+      activeFilteredString = null;
+      filterFallbackMode = false;
+      sectionCacheKey = "";
+      sectionStringsCache = null;
+      restoreDtListAndPagination();
+      if (settingsPageOpen) closeSettingsPage();
       resetRowState();
       removeExisting();
+    } else if (location.href !== lastUrl) {
+      lastUrl = location.href;
     }
   }
 
@@ -1623,6 +2301,10 @@
     const seq = ++renderSeq;
     checkNavigation();
     syncSettingsButton();
+    if (settingsPageOpen) {
+      hideDtSiblingsForSettings();
+      return;
+    }
     await ensureVectorFont();
     if (seq !== renderSeq) return;
     checkAllRowsOnPage();
@@ -1637,13 +2319,13 @@
     const activeRow = findActiveRow();
     if (activeRow) {
       lastRowId = activeRow.id || "";
-    } else if (lastRowId && !document.getElementById(lastRowId)) {
+    } else if (!activeFilteredString && lastRowId && !document.getElementById(lastRowId)) {
       resetRowState();
       removeExisting();
       return;
     }
 
-    const activeKey = findActiveKey();
+    const activeKey = findActiveKey() || (activeFilteredString && activeFilteredString.key) || "";
     const key = activeKey || lastKey;
     if (!key) {
       removeExisting();
@@ -1659,7 +2341,17 @@
     lastKey = key;
 
     const preVariants = findVariantCards(col);
-    const activeTrans = getActiveRowTranslation() || (preVariants.length > 0 ? preVariants[0] : null);
+    const activeFilteredTr =
+      activeFilteredString &&
+      activeFilteredString.key === key &&
+      Array.isArray(activeFilteredString.translations) &&
+      activeFilteredString.translations.length > 0
+        ? { text: activeFilteredString.translations[0].text || "", author: "" }
+        : null;
+    const activeTrans =
+      getActiveRowTranslation() ||
+      activeFilteredTr ||
+      (preVariants.length > 0 ? preVariants[0] : null);
     const enText = enData[key] || "";
 
     let text = ta.value || "";
@@ -1717,9 +2409,12 @@
     if (mo) mo.disconnect();
     mo = new MutationObserver((mutations) => {
       if (mutations.every(isSelfMutation)) return;
-      // Inject filter panel immediately if DT just opened its Filter dropdown
-      syncFilterDropdown(lastOverflowRowCount);
+      syncFilterDropdown();
       syncSettingsButton();
+      if (settingsPageOpen) {
+        hideDtSiblingsForSettings();
+        return;
+      }
       debouncedRender(200);
     });
     mo.observe(document.body, {
@@ -1753,31 +2448,40 @@
         }
       }
     }
+    if (changes.customFonts) {
+      const nextFonts = normalizeCustomFonts(changes.customFonts.newValue);
+      const nextIds = new Set(nextFonts.map((f) => f.id));
+      for (const [id, entry] of loadedCustomFaces.entries()) {
+        if (!nextIds.has(id)) {
+          document.fonts.delete(entry.face);
+          loadedCustomFaces.delete(id);
+        }
+      }
+      settings.customFonts = nextFonts;
+      changed = true;
+    }
+    if (changes.defaultFont) {
+      settings.defaultFont =
+        typeof changes.defaultFont.newValue === "string" ? changes.defaultFont.newValue : "ttf";
+      settings.fontMode = fontModeFromDefaultFont(settings.defaultFont);
+      changed = true;
+    }
     if (changes.keyOverrides) {
       const nextOv = changes.keyOverrides.newValue;
       keyOverrides =
         nextOv && typeof nextOv === "object" && !Array.isArray(nextOv) ? nextOv : {};
       if (lastKey) loadOverridesIntoState(lastKey);
-      updateModalOverrideCount();
+      updateSettingsPageOverrideCount();
       changed = true;
     }
-    if (changes.customFontDataUrl) {
-      customFontLoaded = false;
-      if (activeCustomFace) {
-        document.fonts.delete(activeCustomFace);
-        activeCustomFace = null;
-      }
+    if (changed) {
       measureCtxCache.clear();
       checkCache.clear();
-      syncModalFields();
-      ensureVectorFont().then(() => debouncedRender(100));
-      return;
-    }
-    if (changes.fontMode || changed) {
-      measureCtxCache.clear();
-      checkCache.clear();
-      syncModalFields();
-      ensureVectorFont().then(() => debouncedRender(100));
+      syncSettingsPageFields();
+      ensureVectorFont().then(() => {
+        if (isFilterActive()) applySectionFilter(false);
+        debouncedRender(100);
+      });
     }
   });
 

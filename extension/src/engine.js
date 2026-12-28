@@ -114,14 +114,15 @@
 
   const DEFAULT_SETTINGS = {
     fontMode: "ttf",
-    customFontName: "",
-    customFontDataUrl: "",
+    defaultFont: "auto",
+    customFonts: [],
     wrapMode: "px",
     pipeMode: "hspace",
     letterSpacing: 0,
-    showEnRef: false,
     collapsed: false,
   };
+
+  const CUSTOM_FONT_REF_RX = /^custom:[A-Za-z0-9_-]+$/;
 
   const VALID_FONT_MODES = new Set(["ttf", "bitmap", "operator", "custom"]);
   const VALID_WRAP_MODES = new Set(["px", "chars"]);
@@ -339,11 +340,13 @@
         }
         if (v.font !== undefined) {
           const validFont =
-            v.font === "" ||
-            v.font === "operator" ||
-            v.font === "custom" ||
-            Object.prototype.hasOwnProperty.call(BUNDLED_TTF_FONTS, v.font);
-          if (typeof v.font !== "string" || !validFont) {
+            typeof v.font === "string" &&
+            (v.font === "" ||
+              v.font === "operator" ||
+              v.font === "custom" ||
+              Object.prototype.hasOwnProperty.call(BUNDLED_TTF_FONTS, v.font) ||
+              CUSTOM_FONT_REF_RX.test(v.font));
+          if (!validFont) {
             return { ok: false, error: `Invalid font "${v.font}" for key "${k}"` };
           }
           clean.font = v.font;
@@ -364,6 +367,20 @@
         }
         settings.fontMode = s.fontMode;
       }
+      if (s.defaultFont !== undefined) {
+        const validDefaultFont =
+          typeof s.defaultFont === "string" &&
+          (s.defaultFont === "auto" ||
+            s.defaultFont === "ttf" ||
+            s.defaultFont === "bitmap" ||
+            s.defaultFont === "operator" ||
+            Object.prototype.hasOwnProperty.call(BUNDLED_TTF_FONTS, s.defaultFont) ||
+            CUSTOM_FONT_REF_RX.test(s.defaultFont));
+        if (!validDefaultFont) {
+          return { ok: false, error: `Invalid defaultFont "${s.defaultFont}"` };
+        }
+        settings.defaultFont = s.defaultFont;
+      }
       if (s.wrapMode !== undefined) {
         if (typeof s.wrapMode !== "string" || !VALID_WRAP_MODES.has(s.wrapMode)) {
           return { ok: false, error: `Invalid wrapMode "${s.wrapMode}"` };
@@ -375,12 +392,6 @@
           return { ok: false, error: "Invalid letterSpacing" };
         }
         settings.letterSpacing = s.letterSpacing;
-      }
-      if (s.showEnRef !== undefined) {
-        if (typeof s.showEnRef !== "boolean") {
-          return { ok: false, error: "Invalid showEnRef" };
-        }
-        settings.showEnRef = s.showEnRef;
       }
     }
 

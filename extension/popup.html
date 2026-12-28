@@ -2,41 +2,30 @@
 <html lang="ru">
   <head>
     <meta charset="utf-8" />
-    <title>DELTARUNE Preview — Настройки</title>
+    <title>Настройки предпросмотра — DELTARUNE Preview</title>
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
     <div class="popup-wrap">
-      <h1>DELTARUNE Preview</h1>
-      <p class="sub">Настройки предпросмотра в редакторе</p>
+      <h1>Настройки предпросмотра</h1>
+      <p class="sub">DELTARUNE Preview для DesmanTranslate</p>
 
       <section>
-        <label class="section-label">Режим шрифта</label>
-        <div class="radio-row">
-          <label><input type="radio" name="fontMode" value="ttf" /> Шрифты DeltaruneRus TTF (по умолчанию)</label>
-        </div>
-        <div class="radio-row">
-          <label><input type="radio" name="fontMode" value="operator" /> 8-bit Operator Plus (встроенный)</label>
-        </div>
-        <div class="radio-row">
-          <label><input type="radio" name="fontMode" value="custom" /> Свой шрифт (.ttf / .otf / .woff / .woff2)</label>
-        </div>
-        <div class="radio-row">
-          <label><input type="radio" name="fontMode" value="bitmap" /> Растровые шрифты LineChecker</label>
-        </div>
+        <label class="section-label">Шрифт по умолчанию</label>
+        <select id="default-font"></select>
+      </section>
 
-        <div id="custom-font-section" class="mt-8 hidden">
-          <label class="section-label">Загрузить шрифт</label>
-          <div id="popup-upload-hint" class="hidden">
-            <p class="font-status">В Firefox выбор файла закрывает попап — открой настройки во вкладке или через фиолетовую кнопку шестерёнки на странице:</p>
-            <button type="button" id="open-tab-btn" class="btn-primary">Открыть выбор шрифта во вкладке</button>
-          </div>
-          <div id="tab-upload-box">
-            <input type="file" id="font-file" accept=".ttf,.otf,.woff,.woff2" />
-          </div>
-          <div id="font-status" class="font-status"></div>
-          <button type="button" id="remove-font-btn" class="btn-danger">Удалить шрифт</button>
+      <section>
+        <label class="section-label">Свои шрифты (.ttf / .otf / .woff / .woff2)</label>
+        <div id="popup-upload-hint" class="hidden">
+          <p class="font-status">В Firefox выбор файла закрывает попап — открой настройки во вкладке или через жёлтую кнопку шестерёнки на странице:</p>
+          <button type="button" id="open-tab-btn" class="btn-primary">Открыть настройки во вкладке</button>
         </div>
+        <div id="tab-upload-box">
+          <input type="file" id="font-file" accept=".ttf,.otf,.woff,.woff2" />
+        </div>
+        <div id="custom-fonts-list" class="custom-fonts-list"></div>
+        <div id="font-status" class="font-status"></div>
       </section>
 
       <section>
@@ -52,15 +41,8 @@
         <input type="number" id="letter-spacing" min="-4" max="8" step="1" value="0" />
       </section>
 
-      <section class="checkbox-row">
-        <label>
-          <input type="checkbox" id="show-en-ref" />
-          Показывать оригинал EN с кодами под превью
-        </label>
-      </section>
-
       <section>
-        <label class="section-label">Экспорт / Импорт типов строк и шрифтов</label>
+        <label class="section-label">Экспорт / Импорт типов строк и выбора шрифтов</label>
         <div id="overrides-count" class="font-status">Сохранено настроек строк: 0</div>
         <div class="btn-row">
           <button type="button" id="export-json-btn" class="btn-primary">Экспортировать JSON</button>

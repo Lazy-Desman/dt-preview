@@ -60,8 +60,15 @@ describe("DRPreviewEngine", () => {
   });
 
   describe("BUNDLED_TTF_FONTS and TTF defaults", () => {
-    it("DEFAULT_SETTINGS.fontMode is 'ttf'", () => {
+    it("DEFAULT_SETTINGS has ttf/auto/customFonts defaults and no showEnRef", () => {
       assert.equal(engine.DEFAULT_SETTINGS.fontMode, "ttf");
+      assert.equal(engine.DEFAULT_SETTINGS.defaultFont, "auto");
+      assert.deepEqual(engine.DEFAULT_SETTINGS.customFonts, []);
+      assert.equal(engine.DEFAULT_SETTINGS.wrapMode, "px");
+      assert.equal(engine.DEFAULT_SETTINGS.pipeMode, "hspace");
+      assert.equal(engine.DEFAULT_SETTINGS.letterSpacing, 0);
+      assert.equal(engine.DEFAULT_SETTINGS.collapsed, false);
+      assert.equal(Object.prototype.hasOwnProperty.call(engine.DEFAULT_SETTINGS, "showEnRef"), false);
     });
 
     it("every font file in BUNDLED_TTF_FONTS exists in extension/assets/fonts/", () => {
@@ -111,12 +118,13 @@ describe("DRPreviewEngine", () => {
     it("accepts valid JSON string and object", () => {
       const payload = {
         version: 1,
-        settings: { fontMode: "ttf", wrapMode: "px", letterSpacing: 1, showEnRef: true },
+        settings: { fontMode: "ttf", defaultFont: "custom:font_123", wrapMode: "px", letterSpacing: 1 },
         keyOverrides: {
           obj_test_1: { ctx: "dw", face: true, font: "fnt_mainbig" },
           obj_test_2: { ctx: "ui", face: false, font: "" },
           obj_test_3: { ctx: "lw", face: "portrait", font: "operator" },
           obj_test_4: { ctx: "balloon", face: "none", font: "custom" },
+          obj_test_5: { ctx: "dw", face: false, font: "custom:font_123" },
         },
       };
       const fromStr = engine.parseImportedConfig(JSON.stringify(payload));
@@ -128,6 +136,19 @@ describe("DRPreviewEngine", () => {
       assert.equal(fromObj.ok, true);
       assert.deepEqual(fromObj.settings, payload.settings);
       assert.deepEqual(fromObj.keyOverrides, payload.keyOverrides);
+
+      // Accepts "auto", "ttf", "bitmap", bundled TTF keys, "operator", and custom:<id> as defaultFont
+      for (const df of ["auto", "ttf", "bitmap", "fnt_mainbig", "operator", "custom:my-font_42"]) {
+        const res = engine.parseImportedConfig({ settings: { defaultFont: df } });
+        assert.equal(res.ok, true, `defaultFont "${df}" should be accepted`);
+        assert.equal(res.settings.defaultFont, df);
+      }
+
+      // Ignores removed showEnRef key
+      const withShowEnRef = engine.parseImportedConfig({ settings: { showEnRef: true, fontMode: "ttf" } });
+      assert.equal(withShowEnRef.ok, true);
+      assert.equal(Object.prototype.hasOwnProperty.call(withShowEnRef.settings, "showEnRef"), false);
+      assert.equal(withShowEnRef.settings.fontMode, "ttf");
     });
 
     it("rejects malformed JSON and invalid fields cleanly", () => {
@@ -138,11 +159,16 @@ describe("DRPreviewEngine", () => {
       assert.equal(engine.parseImportedConfig({ keyOverrides: { a: { ctx: "bogus" } } }).ok, false);
       assert.equal(engine.parseImportedConfig({ keyOverrides: { a: { face: "yes" } } }).ok, false);
       assert.equal(engine.parseImportedConfig({ keyOverrides: { a: { font: "no_such_font" } } }).ok, false);
+      assert.equal(engine.parseImportedConfig({ keyOverrides: { a: { font: "custom:" } } }).ok, false);
+      assert.equal(engine.parseImportedConfig({ keyOverrides: { a: { font: "custom:bad id!" } } }).ok, false);
       assert.equal(engine.parseImportedConfig({ settings: { fontMode: "comic" } }).ok, false);
+      assert.equal(engine.parseImportedConfig({ settings: { defaultFont: "" } }).ok, false);
+      assert.equal(engine.parseImportedConfig({ settings: { defaultFont: "custom" } }).ok, false);
+      assert.equal(engine.parseImportedConfig({ settings: { defaultFont: "custom:" } }).ok, false);
+      assert.equal(engine.parseImportedConfig({ settings: { defaultFont: "no_such_font" } }).ok, false);
       assert.equal(engine.parseImportedConfig({ settings: { wrapMode: "em" } }).ok, false);
       assert.equal(engine.parseImportedConfig({ settings: { letterSpacing: "2" } }).ok, false);
       assert.equal(engine.parseImportedConfig({ settings: { letterSpacing: Infinity } }).ok, false);
-      assert.equal(engine.parseImportedConfig({ settings: { showEnRef: 1 } }).ok, false);
     });
   });
 
