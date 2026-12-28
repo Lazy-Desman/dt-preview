@@ -19,12 +19,24 @@ const CSS_PATH = path.join(EXT_DIR, "src", "content.css");
 const ENGINE_PATH = path.join(EXT_DIR, "src", "engine.js");
 const CONTENT_PATH = path.join(EXT_DIR, "src", "content.js");
 
-const outArg = process.argv[2];
+let outArg = null;
+let versionOverride = null;
+for (let i = 2; i < process.argv.length; i++) {
+  const arg = process.argv[i];
+  if (arg === "--version") {
+    versionOverride = process.argv[++i] ?? null;
+  } else if (arg.startsWith("--version=")) {
+    versionOverride = arg.slice("--version=".length);
+  } else if (!outArg) {
+    outArg = arg;
+  }
+}
 const outPath = outArg
   ? path.resolve(process.cwd(), outArg)
   : path.join(ROOT, "dt-preview.user.js");
 
 const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+const version = versionOverride ? String(versionOverride).trim() : String(manifest.version);
 const css = fs.readFileSync(CSS_PATH, "utf8");
 const engineJs = fs.readFileSync(ENGINE_PATH, "utf8");
 const contentJs = fs.readFileSync(CONTENT_PATH, "utf8");
@@ -47,7 +59,7 @@ for (const file of fs.readdirSync(FONTS_DIR).sort()) {
 const header = `// ==UserScript==
 // @name        DELTARUNE Preview — DesmanTranslate
 // @namespace   https://github.com/Lazy-Desman/dt-preview
-// @version     ${manifest.version}
+// @version     ${version}
 // @description Предпросмотр строк DELTARUNE в редакторе desmantranslate.ddns.net
 // @match       https://desmantranslate.ddns.net/*
 // @run-at      document-idle
@@ -163,6 +175,9 @@ const bundle = `${header}
     const shim = {
       __inlineJson: INLINE_JSON,
       runtime: {
+        getManifest() {
+          return { version: ${JSON.stringify(version)} };
+        },
         getURL(relPath) {
           const cleanPath = String(relPath || "").replace(/^\\/+/, "");
           return Object.prototype.hasOwnProperty.call(INLINE_ASSETS, cleanPath)

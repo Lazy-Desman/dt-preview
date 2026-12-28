@@ -30,21 +30,33 @@ jobs:
 
       - name: Package extension archives
         run: |
+          BUILD_VERSION="${{ github.run_number }}"
+          WORK_DIR="$PWD"
           rm -f dt-preview-firefox.zip dt-preview-chrome.zip dt-preview.user.js
-          (cd extension && zip -r -q ../dt-preview-firefox.zip . -x "*.DS_Store" -x "*__MACOSX*")
           tmp_dir=$(mktemp -d)
           cp -R extension "$tmp_dir/dt-preview"
-          (cd "$tmp_dir" && zip -r -q "$OLDPWD/dt-preview-chrome.zip" dt-preview -x "*.DS_Store" -x "*__MACOSX*")
+          node -e '
+            const fs = require("fs");
+            const p = process.argv[1];
+            const v = process.argv[2];
+            const m = JSON.parse(fs.readFileSync(p, "utf8"));
+            m.version = String(v);
+            fs.writeFileSync(p, JSON.stringify(m, null, 2) + "\n");
+          ' "$tmp_dir/dt-preview/manifest.json" "$BUILD_VERSION"
+          (cd "$tmp_dir/dt-preview" && zip -r -q "$WORK_DIR/dt-preview-firefox.zip" . -x "*.DS_Store" -x "*__MACOSX*")
+          (cd "$tmp_dir" && zip -r -q "$WORK_DIR/dt-preview-chrome.zip" dt-preview -x "*.DS_Store" -x "*__MACOSX*")
           rm -rf "$tmp_dir"
-          node scripts/build-userscript.mjs dt-preview.user.js && node --check dt-preview.user.js
+          node scripts/build-userscript.mjs dt-preview.user.js --version "$BUILD_VERSION" && node --check dt-preview.user.js
 
       - name: Publish rolling release (latest)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          BUILD_VERSION="${{ github.run_number }}"
           SHORT_SHA=$(git rev-parse --short HEAD)
           COMMIT_DATE=$(git show -s --format=%ci HEAD)
           NOTES=$(cat <<EOF
+          Версия: ${BUILD_VERSION}
           Дата: ${COMMIT_DATE}
           Коммит: \`${SHORT_SHA}\`
           EOF

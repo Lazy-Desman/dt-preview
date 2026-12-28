@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "DELTARUNE Preview — DesmanTranslate",
-  "version": "0.1.0",
+  "version": "1",
   "description": "Предпросмотр строк DELTARUNE прямо в редакторе desmantranslate.ddns.net",
   "browser_specific_settings": {
     "gecko": {

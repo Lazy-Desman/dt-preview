@@ -93,5 +93,25 @@ describe("userscript bundler", () => {
     assert.ok(!content.includes("GM_xmlhttpRequest"), "should not reference GM_xmlhttpRequest");
     assert.ok(content.includes("onChanged"), "expected storage.onChanged shim");
     assert.ok(content.includes("__DR_PREVIEW_LOADED__"), "expected double-load guard");
+    assert.ok(
+      content.includes(`version: ${JSON.stringify(String(manifest.version))}`),
+      "expected getManifest().version to match manifest.json"
+    );
+  });
+
+  it("supports --version flag for header and getManifest().version", () => {
+    const versionedPath = path.join(tmpDir, "dt-preview-v42.user.js");
+    execFileSync(process.execPath, [BUILD_SCRIPT, versionedPath, "--version", "42"], {
+      stdio: "pipe",
+    });
+    const versionedContent = fs.readFileSync(versionedPath, "utf8");
+    const headerMatch = versionedContent.match(/\/\/ ==UserScript==[\s\S]*?\/\/ ==\/UserScript==/);
+    assert.ok(headerMatch, "missing ==UserScript== header block");
+    assert.match(headerMatch[0], /\/\/ @version\s+42\b/);
+    assert.ok(
+      versionedContent.includes('version: "42"'),
+      'expected shim.runtime.getManifest() to return version "42"'
+    );
+    execFileSync(process.execPath, ["--check", versionedPath], { stdio: "pipe" });
   });
 });

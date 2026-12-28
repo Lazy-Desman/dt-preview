@@ -103,6 +103,10 @@
   let activeProjectAllowed = false;
   let activeProjectIdChecked = "";
 
+  const UPDATE_API_URL = "https://api.github.com/repos/Lazy-Desman/dt-preview/releases/tags/latest";
+  const UPDATE_DOWNLOAD_BASE = "https://github.com/Lazy-Desman/dt-preview/releases/download/latest/";
+  const UPDATE_CHECK_INTERVAL_MS = 12 * 60 * 60 * 1000;
+
   // In-page settings view state
   let settingsPageOpen = false;
   let settingsPageEl = null;
@@ -111,6 +115,11 @@
   let ignoringDtCogClick = false;
   let savedHeaderH3 = null;
   let syntheticHeaderH3 = null;
+
+  // Update checker state
+  let lastUpdateCheck = 0;
+  let latestRemoteVersion = 0;
+  let updateCheckInFlight = null;
 
   const measureCtxCache = new Map();
   const checkCache = new Map();
@@ -295,7 +304,12 @@
       customFontName: "",
       customFontDataUrl: "",
       keyOverrides: {},
+      _lastUpdateCheck: 0,
+      _latestRemoteVersion: 0,
     });
+
+    lastUpdateCheck = Number(stored._lastUpdateCheck) || 0;
+    latestRemoteVersion = parseInt(String(stored._latestRemoteVersion || "0"), 10) || 0;
 
     const nextSettings = {
       ...engine.DEFAULT_SETTINGS,
@@ -2322,6 +2336,101 @@
       container.insertBefore(btn, spanWrap);
     }
     toggleClassIfChanged(btn, "dr-dt-settings-btn-active", settingsPageOpen);
+    syncUpdateBadge(btn);
+  }
+
+  function getCurrentVersion() {
+    try {
+      const v = ext.runtime && ext.runtime.getManifest && ext.runtime.getManifest().version;
+      return String(v || "1");
+    } catch (_) {
+      return "1";
+    }
+  }
+
+  function getUpdateDownloadUrl() {
+    if (globalThis.__DR_PREVIEW_EXT__) {
+      return UPDATE_DOWNLOAD_BASE + "dt-preview.user.js";
+    }
+    if (typeof navigator !== "undefined" && String(navigator.userAgent || "").includes("Firefox")) {
+      return UPDATE_DOWNLOAD_BASE + "dt-preview-firefox.zip";
+    }
+    return UPDATE_DOWNLOAD_BASE + "dt-preview-chrome.zip";
+  }
+
+  function isUpdateAvailable(remoteVer) {
+    const curVer = parseInt(getCurrentVersion(), 10) || 0;
+    const remVer = parseInt(String(remoteVer || "0"), 10) || 0;
+    return remVer > curVer;
+  }
+
+  function syncUpdateBadge(btn) {
+    if (!btn) return;
+    const hasUpdate = isUpdateAvailable(latestRemoteVersion);
+    toggleClassIfChanged(btn, "dr-dt-settings-btn-update", hasUpdate);
+    setTitleIfChanged(
+      btn,
+      hasUpdate
+        ? `Настройки предпросмотра (доступна версия ${latestRemoteVersion})`
+        : "Настройки предпросмотра"
+    );
+  }
+
+  function updateSettingsPageUpdateUI() {
+    if (!settingsPageRefs || !settingsPageRefs.updateStatus || !settingsPageRefs.updateDownloadLink) return;
+    const curStr = getCurrentVersion();
+    if (isUpdateAvailable(latestRemoteVersion)) {
+      setSettingsStatus(settingsPageRefs.updateStatus, `Доступна версия ${latestRemoteVersion}`, "ok");
+      settingsPageRefs.updateDownloadLink.href = getUpdateDownloadUrl();
+      settingsPageRefs.updateDownloadLink.classList.remove("dr-hidden");
+    } else if (latestRemoteVersion > 0) {
+      setSettingsStatus(settingsPageRefs.updateStatus, `Установлена последняя версия (${curStr})`, "ok");
+      settingsPageRefs.updateDownloadLink.classList.add("dr-hidden");
+    }
+  }
+
+  function fetchLatestReleaseVersion() {
+    if (updateCheckInFlight) return updateCheckInFlight;
+    updateCheckInFlight = (async () => {
+      const resp = await fetch(UPDATE_API_URL, {
+        headers: { Accept: "application/vnd.github+json" },
+        cache: "no-store",
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      const body = String((data && data.body) || "");
+      const m = body.match(/Версия:\s*(\d+)/);
+      if (!m) throw new Error("Не удалось найти номер версии в описании релиза");
+      const remoteVer = parseInt(m[1], 10);
+      if (!Number.isFinite(remoteVer) || remoteVer <= 0) {
+        throw new Error("Некорректный номер версии");
+      }
+      lastUpdateCheck = Date.now();
+      latestRemoteVersion = remoteVer;
+      try {
+        await ext.storage.local.set({
+          _lastUpdateCheck: lastUpdateCheck,
+          _latestRemoteVersion: latestRemoteVersion,
+        });
+      } catch (err) {
+        console.warn("[DRPreview] save update check error:", err);
+      }
+      const btn = document.querySelector("button[data-dr-settings-btn]");
+      syncUpdateBadge(btn);
+      return remoteVer;
+    })().finally(() => {
+      updateCheckInFlight = null;
+    });
+    return updateCheckInFlight;
+  }
+
+  function maybeCheckUpdatesQuietly() {
+    if (Date.now() - lastUpdateCheck < UPDATE_CHECK_INTERVAL_MS) return;
+    fetchLatestReleaseVersion()
+      .then(() => updateSettingsPageUpdateUI())
+      .catch(() => {
+        // Silent background check failure
+      });
   }
 
   function readFileAsDataUrl(file) {
@@ -2750,6 +2859,70 @@
     ioGroup.appendChild(ioCol);
     form.appendChild(ioGroup);
 
+    // Row 6: Обновления
+    const updGroup = document.createElement("div");
+    updGroup.className = "row mb-3";
+    const updLbl = document.createElement("div");
+    updLbl.className = "form-label col-form-label col-sm-5";
+    updLbl.textContent = "Обновления";
+    const updCol = document.createElement("div");
+    updCol.className = "col-sm-7";
+
+    const curVersionText = document.createElement("div");
+    curVersionText.className = "dr-sp-status";
+    curVersionText.style.marginTop = "0";
+    curVersionText.style.marginBottom = "8px";
+    curVersionText.textContent = `Текущая версия: ${getCurrentVersion()}`;
+
+    const updBtnRow = document.createElement("div");
+    updBtnRow.className = "dr-sp-btn-row";
+
+    const checkUpdateBtn = document.createElement("button");
+    checkUpdateBtn.type = "button";
+    checkUpdateBtn.className = "btn btn-outline-secondary";
+    checkUpdateBtn.textContent = "Проверить обновления";
+
+    const updateDownloadLink = document.createElement("a");
+    updateDownloadLink.className = "btn dr-sp-btn-yellow dr-hidden";
+    updateDownloadLink.href = getUpdateDownloadUrl();
+    updateDownloadLink.target = "_blank";
+    updateDownloadLink.rel = "noopener noreferrer";
+    updateDownloadLink.textContent = "Скачать обновление";
+
+    const updateStatus = document.createElement("div");
+    updateStatus.className = "dr-sp-status";
+
+    checkUpdateBtn.addEventListener("click", async () => {
+      checkUpdateBtn.disabled = true;
+      updateDownloadLink.classList.add("dr-hidden");
+      setSettingsStatus(updateStatus, "Проверка обновлений...", "");
+      try {
+        const remoteVer = await fetchLatestReleaseVersion();
+        const curStr = getCurrentVersion();
+        if (isUpdateAvailable(remoteVer)) {
+          setSettingsStatus(updateStatus, `Доступна версия ${remoteVer}`, "ok");
+          updateDownloadLink.href = getUpdateDownloadUrl();
+          updateDownloadLink.classList.remove("dr-hidden");
+        } else {
+          setSettingsStatus(updateStatus, `Установлена последняя версия (${curStr})`, "ok");
+        }
+      } catch (err) {
+        console.warn("[DRPreview] update check error:", err);
+        setSettingsStatus(updateStatus, "Не удалось проверить обновления", "error");
+      } finally {
+        checkUpdateBtn.disabled = false;
+      }
+    });
+
+    updBtnRow.appendChild(checkUpdateBtn);
+    updBtnRow.appendChild(updateDownloadLink);
+    updCol.appendChild(curVersionText);
+    updCol.appendChild(updBtnRow);
+    updCol.appendChild(updateStatus);
+    updGroup.appendChild(updLbl);
+    updGroup.appendChild(updCol);
+    form.appendChild(updGroup);
+
     page.appendChild(form);
 
     settingsPageRefs = {
@@ -2758,7 +2931,11 @@
       wrapMode,
       letterSpacing,
       overrideCount,
+      updateStatus,
+      updateDownloadLink,
     };
+
+    updateSettingsPageUpdateUI();
 
     return page;
   }
@@ -3386,6 +3563,7 @@
       }
       setupObserver();
       debouncedRender(300);
+      maybeCheckUpdatesQuietly();
     } catch (e) {
       console.warn("[DRPreview] init error:", e);
     }
