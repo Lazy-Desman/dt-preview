@@ -422,6 +422,28 @@ describe("DRPreviewEngine", () => {
       assert.equal(uiLay.lines[0].glyphs.map((g) => g.ch).join(""), "50% ok/yes");
     });
 
+    it("DEVICE_CONTACT trailing %% and % do not leak in ui, while 100% and HP/MP stay literal", () => {
+      const uiCtx = engine.DEFAULT_CTX.ui;
+      const collect = (str) => {
+        const runs = engine.formatText(str, uiCtx, false, BITMAP_SETTINGS, bmFont, mc);
+        const lay = engine.layoutText(runs, uiCtx, false, BITMAP_SETTINGS, bmFont, mc);
+        return lay.lines.flatMap((l) => l.glyphs.map((g) => g.ch)).join("");
+      };
+
+      // DEVICE_CONTACT_slash_Step_0_gml_36_0
+      assert.ok(
+        !collect("\\M0 МЫ МОЖЕМ^5& НАЧАТЬ^4.\\M1 ^6 %%").includes("%"),
+        "trailing %% must not render in ui"
+      );
+      // DEVICE_CONTACT_slash_Step_0_gml_6_0
+      assert.ok(
+        !collect(" ВЫ^6& ЗДЕСЬ^6?\\M1 ^6 %").includes("%"),
+        "trailing % must not render in ui"
+      );
+      assert.equal(collect("100%"), "100%");
+      assert.equal(collect("HP/MP"), "HP/MP");
+    });
+
     it("|| indent applied under *  with real newline and no leading spaces on wrapped lines", () => {
       const text = "* Потрясающе, Крис! Тебе вновь удалось достать теневой кристалл!..\nА теперь, давай его сюда, давай его сюда!";
       const runs = engine.formatText(text, ctxDef, true, BITMAP_SETTINGS, bmFont, mc);

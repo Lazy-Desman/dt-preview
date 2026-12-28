@@ -539,12 +539,19 @@
         continue;
       }
 
-      // End markers / and % (stop layout when !ctx.hashNewline)
-      if ((ch === "/" || ch === "%") && !ctx.hashNewline) {
-        flush();
-        runs.push({ text: "", col, kind: "end" });
-        i += 1;
-        continue;
+      // End markers / and % (stop layout when !ctx.hashNewline, or pure trailing obj_writer markers in ui)
+      if (ch === "/" || ch === "%") {
+        const tail = ctx.hashNewline ? text.slice(i) : "";
+        const isTrailingEnd =
+          ctx.hashNewline &&
+          /^(?:\/%?|%%|%)\s*$/.test(tail) &&
+          !(ch === "%" && !tail.startsWith("%%") && i > 0 && /\d/.test(text[i - 1]));
+        if (!ctx.hashNewline || isTrailingEnd) {
+          flush();
+          runs.push({ text: "", col, kind: "end" });
+          i += 1;
+          continue;
+        }
       }
 
       // | indent marker
