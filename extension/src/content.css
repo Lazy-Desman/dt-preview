@@ -360,7 +360,7 @@
   display: none !important;
 }
 
-/* Section-wide filtered list & pagination */
+/* Section-wide filtered list & pagination (mirrors DT native markup) */
 #dr-section-filter-list {
   width: 100%;
 }
@@ -373,100 +373,30 @@
   font-size: 0.9rem;
 }
 
-#dr-section-filter-list .dr-sf-row {
-  border-bottom: 1px solid #dee2e6;
+#dr-section-filter-list .dr-filtered-row {
   cursor: pointer;
-  padding: 6px 0;
-  margin: 0;
 }
 
-#dr-section-filter-list .dr-sf-row:hover {
-  background-color: rgb(248, 248, 248);
+#dr-section-filter-list .dr-filtered-row:hover {
+  background-color: rgb(248, 248, 248) !important;
 }
 
-#dr-section-filter-list .dr-sf-row.dr-sf-active {
-  background-color: rgb(240, 240, 240);
-}
-
-#dr-section-filter-list .dr-sf-orig {
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 0.95rem;
-}
-
-#dr-section-filter-list .dr-sf-meta {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 2px;
-  font-size: 0.85rem;
-  color: #6c757d;
-}
-
-#dr-section-filter-list .dr-sf-key {
-  font-style: italic;
-  word-break: break-all;
-}
-
-#dr-section-filter-list .dr-sf-idx {
-  color: #6c757d;
-  font-size: 0.8rem;
-}
-
-#dr-section-filter-list .dr-sf-tr-item {
-  border-top: 1px solid #dee2e6;
-  padding-top: 3px;
-  margin-top: 3px;
-}
-
-#dr-section-filter-list .dr-sf-tr-item:first-child {
-  border-top: none;
-  padding-top: 0;
-  margin-top: 0;
-}
-
-#dr-section-filter-list .dr-sf-tr-text {
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: 0.95rem;
+#dr-section-filter-list .dr-filtered-row.dr-sf-active,
+#dr-section-filter-list .dr-filtered-row.dr-sf-active:hover {
+  background-color: rgb(240, 240, 240) !important;
 }
 
 #dr-section-pagination {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-#dr-section-pagination .dr-spg-count {
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: #78350f;
-  background: #fef3c7;
-  border: 1px solid #f59e0b;
-  border-radius: 0.375rem;
-  padding: 2px 8px;
-  white-space: nowrap;
 }
 
 #dr-section-pagination ul.pagination {
-  margin-bottom: 0;
+  margin: 0;
 }
 
-#dr-section-pagination .page-item.active .page-link {
-  background-color: #facc15;
-  border-color: #eab308;
-  color: #1f2937;
-  font-weight: 600;
-}
-
-#dr-section-pagination .page-link {
-  color: #78350f;
-  cursor: pointer;
-}
-
-#dr-section-pagination .page-link:hover {
-  background-color: #fef3c7;
-  border-color: #f59e0b;
-  color: #1f2937;
+.dr-filter-clear-abbr {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
 }

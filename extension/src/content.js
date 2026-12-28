@@ -36,9 +36,9 @@
     "M487.4 315.7l-42.6-24.6c4.3-23.2 4.3-47 0-70.2l42.6-24.6c4.9-2.8 7.1-8.6 5.5-14-11.1-35.6-30-67.8-54.7-94.6-3.8-4.1-10-5.1-14.8-2.3L380.8 110c-17.9-15.4-38.5-27.3-60.8-35.1V25.8c0-5.6-3.9-10.5-9.4-11.7-36.7-8.2-74.3-7.8-109.2 0-5.5 1.2-9.4 6.1-9.4 11.7V75c-22.2 7.9-42.8 19.8-60.8 35.1L88.7 85.5c-4.9-2.8-11-1.9-14.8 2.3-24.7 26.7-43.6 58.9-54.7 94.6-1.7 5.4.6 11.2 5.5 14L67.3 221c-4.3 23.2-4.3 47 0 70.2l-42.6 24.6c-4.9 2.8-7.1 8.6-5.5 14 11.1 35.6 30 67.8 54.7 94.6 3.8 4.1 10 5.1 14.8 2.3l42.6-24.6c17.9 15.4 38.5 27.3 60.8 35.1v49.2c0 5.6 3.9 10.5 9.4 11.7 36.7 8.2 74.3 7.8 109.2 0 5.5-1.2 9.4-6.1 9.4-11.7v-49.2c22.2-7.9 42.8-19.8 60.8-35.1l42.6 24.6c4.9 2.8 11 1.9 14.8-2.3 24.7-26.7 43.6-58.9 54.7-94.6 1.5-5.5-.7-11.3-5.6-14.1zM256 336c-44.1 0-80-35.9-80-80s35.9-80 80-80 80 35.9 80 80-35.9 80-80 80z";
 
   const SELF_SELECTOR =
-    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-preview-btn], [data-dr-overflow-badge]";
+    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn], [data-dr-overflow-badge]";
   const CLICK_IGNORE_SELECTOR =
-    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-preview-btn]";
+    "#dr-settings-page, #dr-section-filter-list, #dr-section-pagination, #dr-preview-root, [data-dr-settings-btn], [data-dr-filter-panel], [data-dr-filter-clear], [data-dr-preview-btn]";
 
   let fontsData = null;
   let enData = null;
@@ -73,6 +73,9 @@
   let mo = null;
   let boundTextarea = null;
 
+  const COMMENT_SVG_PATH =
+    "M448 0H64C28.7 0 0 28.7 0 64v288c0 35.3 28.7 64 64 64h96v84c0 7.1 5.8 12 12 12 2.4 0 4.9-.7 7.1-2.4L304 416h144c35.3 0 64-28.7 64-64V64c0-35.3-28.7-64-64-64zm16 352c0 8.8-7.2 16-16 16H288l-12.8 9.6L208 428v-60H64c-8.8 0-16-7.2-16-16V64c0-8.8 7.2-16 16-16h384c8.8 0 16 7.2 16 16v288z";
+
   // Filter state
   let filterOverflowOnly = false;
   let filterTypeEnabled = false;
@@ -85,6 +88,12 @@
   let filteredPage = 1;
   let activeFilteredString = null;
   let filterFallbackMode = false;
+
+  // Author username cache (per project)
+  let userCacheProjectId = "";
+  const userNameCache = new Map(); // String(userId) -> username
+  const userFetchInFlight = new Map(); // String(userId) -> Promise<string|null>
+  let projectMembersPromise = null;
 
   // In-page settings view state
   let settingsPageOpen = false;
@@ -988,6 +997,153 @@
     return Number.isFinite(n) && n > 0 ? Math.max(10, Math.min(200, Math.round(n))) : 50;
   }
 
+  function ensureUserCacheForProject(projectId) {
+    const pid = String(projectId || "");
+    if (!pid) return;
+    if (userCacheProjectId !== pid) {
+      userCacheProjectId = pid;
+      userNameCache.clear();
+      userFetchInFlight.clear();
+      projectMembersPromise = null;
+    }
+  }
+
+  function updateAuthorCellsInList(userId, username) {
+    if (!username) return;
+    const listEl = document.getElementById("dr-section-filter-list");
+    if (!listEl) return;
+    const cells = listEl.querySelectorAll(`.cutoff[data-dr-author-id="${CSS.escape(String(userId))}"]`);
+    for (const cell of cells) {
+      if (cell.textContent !== username) {
+        cell.textContent = username;
+      }
+    }
+  }
+
+  function loadProjectMembers(projectId) {
+    const pid = String(projectId || "");
+    if (!pid) return Promise.resolve();
+    ensureUserCacheForProject(pid);
+    if (projectMembersPromise) return projectMembersPromise;
+    projectMembersPromise = (async () => {
+      try {
+        const resp = await fetch(`/api/projects/${pid}?fetch_members=true`);
+        if (!resp.ok) return;
+        const data = await resp.json();
+        const members = data && Array.isArray(data.members) ? data.members : [];
+        for (const m of members) {
+          const u = m && m.user;
+          if (u && u.id != null && u.username) {
+            const uid = String(u.id);
+            userNameCache.set(uid, u.username);
+            updateAuthorCellsInList(uid, u.username);
+          }
+        }
+      } catch (err) {
+        console.warn("[DRPreview] loadProjectMembers failed:", err);
+      }
+    })();
+    return projectMembersPromise;
+  }
+
+  function fetchSingleUser(userId) {
+    const uid = String(userId);
+    if (userNameCache.has(uid)) return Promise.resolve(userNameCache.get(uid));
+    if (userFetchInFlight.has(uid)) return userFetchInFlight.get(uid);
+    const p = (async () => {
+      try {
+        const resp = await fetch(`/api/users/${encodeURIComponent(uid)}`);
+        if (!resp.ok) return null;
+        const u = await resp.json();
+        const name = u && u.username ? u.username : "noname";
+        userNameCache.set(uid, name);
+        updateAuthorCellsInList(uid, name);
+        return name;
+      } catch {
+        return null;
+      } finally {
+        userFetchInFlight.delete(uid);
+      }
+    })();
+    userFetchInFlight.set(uid, p);
+    return p;
+  }
+
+  function getCachedAuthorName(authorId, fallbackObj) {
+    if (fallbackObj && typeof fallbackObj === "string") return fallbackObj;
+    if (fallbackObj && fallbackObj.username) return fallbackObj.username;
+    if (authorId == null || authorId === "") return "";
+    const uid = String(authorId);
+    if (userNameCache.has(uid)) return userNameCache.get(uid);
+    return "";
+  }
+
+  function scheduleMissingAuthorFetches(strings) {
+    const route = parseEditorRoute();
+    if (route) ensureUserCacheForProject(route.projectId);
+    const missing = new Set();
+    for (const item of strings) {
+      const trs = item && item.s && Array.isArray(item.s.translations) ? item.s.translations : [];
+      for (const tr of trs) {
+        if (tr.author_id == null || tr.author_id === "") continue;
+        const uid = String(tr.author_id);
+        if (!userNameCache.has(uid)) missing.add(uid);
+      }
+    }
+    if (missing.size === 0) return;
+
+    const fetchRest = () => {
+      for (const uid of missing) {
+        if (!userNameCache.has(uid)) fetchSingleUser(uid);
+      }
+    };
+
+    if (route) {
+      loadProjectMembers(route.projectId).then(fetchRest);
+    } else {
+      fetchRest();
+    }
+  }
+
+  function sortTranslationsForDisplay(translations) {
+    if (!Array.isArray(translations) || translations.length <= 1) {
+      return Array.isArray(translations) ? translations.slice() : [];
+    }
+    const statusRank = (st) => (st === 1 ? 0 : st === -1 ? 2 : 1);
+    const voteScore = (tr) => {
+      const plus = Array.isArray(tr.votes_plus) ? tr.votes_plus.length : 0;
+      const minus = Array.isArray(tr.votes_minus) ? tr.votes_minus.length : 0;
+      return plus - minus;
+    };
+    return translations.slice().sort((a, b) => {
+      const ra = statusRank(a && a.status);
+      const rb = statusRank(b && b.status);
+      if (ra !== rb) return ra - rb;
+      const va = voteScore(a || {});
+      const vb = voteScore(b || {});
+      if (va !== vb) return vb - va;
+      const ta = a && a.updated_at ? String(a.updated_at) : "";
+      const tb = b && b.updated_at ? String(b.updated_at) : "";
+      if (ta !== tb) return tb > ta ? 1 : -1;
+      return 0;
+    });
+  }
+
+  function createCommentBubbleSvg() {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("fill", "currentColor");
+    svg.setAttribute("stroke-width", "0");
+    svg.setAttribute("viewBox", "0 0 512 512");
+    svg.setAttribute("height", "1em");
+    svg.setAttribute("width", "1em");
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", COMMENT_SVG_PATH);
+    svg.appendChild(path);
+    return svg;
+  }
+
   function renderSectionFilterUI(loading) {
     const container = findListContainer();
     if (!container) return;
@@ -1038,42 +1194,145 @@
 
       for (const item of slice) {
         const s = item.s;
+        const isSelected = String(s.id) === activeId;
         const row = document.createElement("div");
-        row.className = "row dr-sf-row" + (String(s.id) === activeId ? " dr-sf-active" : "");
+        row.className =
+          "border d-flex justify-content-between container-fluid dr-filtered-row" +
+          (isSelected ? " dr-sf-active" : "");
+        row.style.margin = "0px";
+        row.style.padding = "0px";
+        row.style.backgroundColor = isSelected ? "rgb(240, 240, 240)" : "white";
 
-        // Left col: original text + key + #index
-        const leftCol = document.createElement("div");
-        leftCol.className = "col";
-        const orig = document.createElement("div");
-        orig.className = "dr-sf-orig";
-        orig.textContent = s.text || "";
-        leftCol.appendChild(orig);
+        // Left 4% column: spacer + comment bubble + count
+        const iconCol = document.createElement("div");
+        iconCol.className = "col";
+        iconCol.style.maxWidth = "4%";
+        iconCol.style.display = "flex";
+        iconCol.style.flexFlow = "column";
 
-        const meta = document.createElement("div");
-        meta.className = "dr-sf-meta";
-        const keyDiv = document.createElement("span");
-        keyDiv.className = "dr-sf-key";
+        const spacer = document.createElement("div");
+        spacer.style.flexGrow = "1";
+        iconCol.appendChild(spacer);
+
+        const iconCenter = document.createElement("div");
+        iconCenter.style.width = "100%";
+        iconCenter.style.display = "flex";
+        iconCenter.style.justifyContent = "center";
+
+        const iconWrap = document.createElement("div");
+        iconWrap.style.marginBottom = "10px";
+        iconWrap.style.marginTop = "10px";
+        iconWrap.appendChild(createCommentBubbleSvg());
+
+        const commentCount = Array.isArray(s.comments) ? s.comments.length : 0;
+        const commentSpan = document.createElement("span");
+        commentSpan.style.fontSize = "smaller";
+        commentSpan.style.color = "orange";
+        commentSpan.textContent = commentCount > 0 ? ` ${commentCount}` : " ";
+        iconWrap.appendChild(commentSpan);
+
+        iconCenter.appendChild(iconWrap);
+        iconCol.appendChild(iconCenter);
+
+        // Middle 50% column: original text + key + #index link
+        const midCol = document.createElement("div");
+        midCol.className = "col";
+        midCol.style.marginRight = "0px";
+        midCol.style.minWidth = "50%";
+        midCol.style.marginLeft = "0px";
+        midCol.style.paddingBottom = "4px";
+
+        const midInner = document.createElement("div");
+        midInner.className = "border-end border-start vstack";
+        midInner.style.height = "100%";
+        midInner.style.position = "relative";
+        midInner.style.whiteSpace = "pre-wrap";
+        midInner.style.paddingLeft = "5px";
+
+        const origDiv = document.createElement("div");
+        origDiv.setAttribute("readonly", "");
+        origDiv.className = "text-left text-break";
+        origDiv.style.paddingTop = "2px";
+        origDiv.textContent = s.text || "";
+        midInner.appendChild(origDiv);
+
+        const metaDiv = document.createElement("div");
+        metaDiv.className = "text-left text-break";
+        metaDiv.style.position = "relative";
+        metaDiv.style.bottom = "0px";
+
+        const keyDiv = document.createElement("div");
+        keyDiv.style.color = "rgb(148, 148, 148)";
+        keyDiv.style.fontStyle = "italic";
         keyDiv.textContent = s.key || "";
-        const idxDiv = document.createElement("span");
-        idxDiv.className = "dr-sf-idx";
-        idxDiv.textContent = `#${s._drIndex || s.id}`;
-        meta.appendChild(keyDiv);
-        meta.appendChild(idxDiv);
-        leftCol.appendChild(meta);
+        metaDiv.appendChild(keyDiv);
 
-        // Right col: translations + overflow badges
+        const idxWrap = document.createElement("div");
+        const idxLink = document.createElement("a");
+        idxLink.href = `${location.pathname}#${s.id}`;
+        idxLink.target = "_blank";
+        idxLink.textContent = `#${s._drIndex || s.id}`;
+        idxLink.addEventListener("click", (e) => {
+          e.stopPropagation();
+        });
+        idxWrap.appendChild(idxLink);
+        metaDiv.appendChild(idxWrap);
+
+        midInner.appendChild(metaDiv);
+        midCol.appendChild(midInner);
+
+        // Right column: translations matching DT order, opacity, backgroundColor & author
         const rightCol = document.createElement("div");
         rightCol.className = "col";
-        const translations = Array.isArray(s.translations) ? s.translations : [];
-        if (translations.length === 0) {
-          const emptyTr = document.createElement("div");
-          emptyTr.className = "dr-sf-idx";
-          emptyTr.textContent = "(нет переводов)";
-          rightCol.appendChild(emptyTr);
-        } else {
-          for (const tr of translations) {
-            const trItem = document.createElement("div");
-            trItem.className = "dr-sf-tr-item";
+
+        const rightInner = document.createElement("div");
+        rightInner.className = "border-start vstack";
+        rightInner.style.height = "100%";
+        rightInner.style.whiteSpace = "pre-wrap";
+
+        const sortedTrs = sortTranslationsForDisplay(s.translations);
+        const firstTr = sortedTrs.length > 0 ? sortedTrs[0] : null;
+        if (sortedTrs.length > 0) {
+          for (let i = 0; i < sortedTrs.length; i++) {
+            const tr = sortedTrs[i];
+            const trBox = document.createElement("div");
+            trBox.className = "border-top";
+            trBox.style.paddingLeft = "5px";
+
+            // Exact DT opacity formula: (idx === 0 ? 1 : 0.5) * (status === -1 ? 0.5 : 1)
+            const opacity = (i === 0 ? 1 : 0.5) * (tr.status === -1 ? 0.5 : 1);
+            trBox.style.opacity = String(opacity);
+
+            // Exact DT backgroundColor rules from main.8d7b8f2c_DLVI.js
+            let bgColor = "";
+            if (tr.status === 1) {
+              bgColor = "#8eff7242";
+            } else if (
+              firstTr &&
+              firstTr.status === 1 &&
+              tr.status === 0 &&
+              tr.updated_at &&
+              firstTr.updated_at &&
+              tr.updated_at > firstTr.updated_at
+            ) {
+              bgColor = "#ffb30042";
+            } else if (tr.updated_at && s.updated_at && tr.updated_at < s.updated_at) {
+              bgColor = "rgba(255, 114, 114, 0.19)";
+            }
+            if (bgColor) trBox.style.backgroundColor = bgColor;
+
+            const vstack = document.createElement("div");
+            vstack.className = "vstack";
+
+            const trTextDiv = document.createElement("div");
+            trTextDiv.className = "text-left text-break";
+            trTextDiv.style.paddingTop = "2px";
+            trTextDiv.textContent = tr.text || "";
+            vstack.appendChild(trTextDiv);
+
+            const hstack = document.createElement("div");
+            hstack.className = "hstack";
+
             const trCheck = item.trChecks.get(tr) || checkOverflowForText(s.key, tr.text || "");
             if (trCheck.overflow) {
               const badge = document.createElement("span");
@@ -1083,24 +1342,44 @@
               badge.title = trCheck.reason
                 ? `Вылезает (${trCheck.reason})`
                 : "Текст вылезает за пределы окна";
-              trItem.appendChild(badge);
+              hstack.appendChild(badge);
             }
-            const trText = document.createElement("span");
-            trText.className = "dr-sf-tr-text";
-            trText.textContent = tr.text || "";
-            trItem.appendChild(trText);
-            rightCol.appendChild(trItem);
+
+            const authorDiv = document.createElement("div");
+            authorDiv.className = "cutoff";
+            authorDiv.style.color = "rgb(148, 148, 148)";
+            authorDiv.style.fontStyle = "italic";
+            authorDiv.style.width = "100%";
+            if (tr.author_id != null && tr.author_id !== "") {
+              authorDiv.setAttribute("data-dr-author-id", String(tr.author_id));
+            }
+            authorDiv.textContent = getCachedAuthorName(tr.author_id, tr.author);
+            hstack.appendChild(authorDiv);
+
+            vstack.appendChild(hstack);
+            trBox.appendChild(vstack);
+            rightInner.appendChild(trBox);
           }
         }
+        rightCol.appendChild(rightInner);
 
-        row.appendChild(leftCol);
+        const hr = document.createElement("hr");
+        hr.style.padding = "0px";
+        hr.style.margin = "0px";
+
+        row.appendChild(iconCol);
+        row.appendChild(midCol);
         row.appendChild(rightCol);
+        row.appendChild(hr);
+
         row.addEventListener("click", () => {
           activeFilteredString = s;
-          for (const r of listEl.querySelectorAll(".dr-sf-row.dr-sf-active")) {
+          for (const r of listEl.querySelectorAll(".dr-filtered-row")) {
             r.classList.remove("dr-sf-active");
+            r.style.backgroundColor = "white";
           }
           row.classList.add("dr-sf-active");
+          row.style.backgroundColor = "rgb(240, 240, 240)";
           previewMode = "translation";
           selectedVariantIndex = -1;
           selectedVariantText = "";
@@ -1109,6 +1388,8 @@
         });
         listEl.appendChild(row);
       }
+
+      scheduleMissingAuthorFetches(slice);
     }
 
     renderSectionPagination(dtUl, total, totalPages);
@@ -1127,62 +1408,121 @@
     }
     wrap.innerHTML = "";
 
-    const countBadge = document.createElement("span");
-    countBadge.className = "dr-spg-count";
-    countBadge.textContent = `Найдено: ${total}`;
-    wrap.appendChild(countBadge);
-
-    if (totalPages <= 1) return;
-
     const ul = document.createElement("ul");
-    ul.className = "pagination pagination-sm";
+    ul.className = "pagination";
+    ul.style.margin = "0px";
 
-    function addPageItem(label, targetPage, opts) {
+    function addNavItem(symbol, srLabel, targetPage, disabled) {
       const li = document.createElement("li");
-      li.className =
-        "page-item" + (opts && opts.active ? " active" : "") + (opts && opts.disabled ? " disabled" : "");
-      const a = document.createElement("a");
-      a.className = "page-link";
-      a.href = "#";
-      a.textContent = label;
-      a.addEventListener("click", (e) => {
-        e.preventDefault();
-        if (opts && opts.disabled) return;
-        if (targetPage === filteredPage) return;
-        filteredPage = targetPage;
-        renderSectionFilterUI(false);
-        const listEl = document.getElementById("dr-section-filter-list");
-        if (listEl && listEl.parentElement) listEl.parentElement.scrollTop = 0;
-      });
-      li.appendChild(a);
+      li.className = "page-item" + (disabled ? " disabled" : "");
+      const el = document.createElement(disabled ? "span" : "a");
+      el.className = "page-link";
+      if (!disabled) {
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        el.href = "#";
+        el.addEventListener("click", (e) => {
+          e.preventDefault();
+          if (targetPage === filteredPage) return;
+          filteredPage = targetPage;
+          renderSectionFilterUI(false);
+          const listEl = document.getElementById("dr-section-filter-list");
+          if (listEl && listEl.parentElement) listEl.parentElement.scrollTop = 0;
+        });
+      }
+      const aria = document.createElement("span");
+      aria.setAttribute("aria-hidden", "true");
+      aria.textContent = symbol;
+      const sr = document.createElement("span");
+      sr.className = "visually-hidden";
+      sr.textContent = srLabel;
+      el.appendChild(aria);
+      el.appendChild(sr);
+      li.appendChild(el);
       ul.appendChild(li);
     }
 
-    addPageItem("‹", filteredPage - 1, { disabled: filteredPage <= 1 });
+    function addNumberItem(p) {
+      const isActive = p === filteredPage;
+      const li = document.createElement("li");
+      li.className = "page-item" + (isActive ? " active" : "");
+      const el = document.createElement(isActive ? "span" : "a");
+      el.className = "page-link";
+      const padCh = Math.max(0.5, (4 - String(p).length) / 2);
+      el.style.background = "rgb(83, 214, 69)";
+      el.style.color = "rgb(0, 0, 0)";
+      el.style.opacity = isActive ? "1" : "0.45";
+      el.style.paddingLeft = `${padCh}ch`;
+      el.style.paddingRight = `${padCh}ch`;
+      el.style.borderColor = isActive ? "#2e7d32" : "rgba(46, 125, 50, 0.35)";
+      const b = document.createElement("b");
+      b.textContent = String(p);
+      el.appendChild(b);
+      if (!isActive) {
+        el.setAttribute("role", "button");
+        el.setAttribute("tabindex", "0");
+        el.href = "#";
+        el.addEventListener("click", (e) => {
+          e.preventDefault();
+          filteredPage = p;
+          renderSectionFilterUI(false);
+          const listEl = document.getElementById("dr-section-filter-list");
+          if (listEl && listEl.parentElement) listEl.parentElement.scrollTop = 0;
+        });
+      }
+      li.appendChild(el);
+      ul.appendChild(li);
+    }
 
+    const effectivePages = Math.max(1, totalPages);
     const windowSize = 9;
     let start = Math.max(1, filteredPage - Math.floor(windowSize / 2));
-    let end = Math.min(totalPages, start + windowSize - 1);
+    let end = Math.min(effectivePages, start + windowSize - 1);
     start = Math.max(1, end - windowSize + 1);
 
-    if (start > 1) {
-      addPageItem("1", 1, { active: filteredPage === 1 });
-      if (start > 2) addPageItem("…", filteredPage, { disabled: true });
-    }
-    for (let p = start; p <= end; p++) {
-      addPageItem(String(p), p, { active: p === filteredPage });
-    }
-    if (end < totalPages) {
-      if (end < totalPages - 1) addPageItem("…", filteredPage, { disabled: true });
-      addPageItem(String(totalPages), totalPages, { active: filteredPage === totalPages });
+    if (effectivePages > 1) {
+      addNavItem("‹", "Previous", filteredPage - 1, filteredPage <= 1);
     }
 
-    addPageItem("›", filteredPage + 1, { disabled: filteredPage >= totalPages });
+    if (start > 1) {
+      addNumberItem(1);
+      if (start > 2) {
+        const li = document.createElement("li");
+        li.className = "page-item disabled";
+        const span = document.createElement("span");
+        span.className = "page-link";
+        span.textContent = "…";
+        li.appendChild(span);
+        ul.appendChild(li);
+      }
+    }
+    for (let p = start; p <= end; p++) {
+      addNumberItem(p);
+    }
+    if (end < effectivePages) {
+      if (end < effectivePages - 1) {
+        const li = document.createElement("li");
+        li.className = "page-item disabled";
+        const span = document.createElement("span");
+        span.className = "page-link";
+        span.textContent = "…";
+        li.appendChild(span);
+        ul.appendChild(li);
+      }
+      addNumberItem(effectivePages);
+    }
+
+    if (effectivePages > 1) {
+      addNavItem("›", "Next", filteredPage + 1, filteredPage >= effectivePages);
+    }
+
     wrap.appendChild(ul);
   }
 
   async function applySectionFilter(resetPage) {
     if (!enData || !fontsData) return;
+
+    syncFilterButtonState();
 
     if (!isFilterActive()) {
       filterFallbackMode = false;
@@ -1248,7 +1588,55 @@
     return path ? path.closest("div.dropdown") : null;
   }
 
+  function syncFilterButtonState() {
+    const dd = findFilterDropdown();
+    if (!dd) return;
+    const btn = dd.querySelector("button");
+    const active = isFilterActive();
+    let clearEl = dd.parentElement
+      ? dd.parentElement.querySelector("[data-dr-filter-clear]")
+      : document.querySelector("[data-dr-filter-clear]");
+
+    if (active) {
+      if (btn && !btn.classList.contains("btn-primary")) {
+        btn.classList.remove("btn-outline-primary");
+        btn.classList.add("btn-primary");
+        btn.setAttribute("data-dr-filter-btn-active", "1");
+      }
+      if (!clearEl && dd.parentElement) {
+        clearEl = document.createElement("abbr");
+        clearEl.setAttribute("data-dr-filter-clear", "1");
+        clearEl.title = "Сбросить фильтры";
+        clearEl.className = "dr-filter-clear-abbr";
+        const closeBtn = document.createElement("button");
+        closeBtn.type = "button";
+        closeBtn.className = "btn-close";
+        closeBtn.setAttribute("aria-label", "Close");
+        closeBtn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          filterOverflowOnly = false;
+          filterTypeEnabled = false;
+          filterCtxType = "dw";
+          syncFilterDropdown();
+          syncFilterButtonState();
+          applySectionFilter(true);
+        });
+        clearEl.appendChild(closeBtn);
+        dd.insertAdjacentElement("afterend", clearEl);
+      }
+    } else {
+      if (btn && btn.hasAttribute("data-dr-filter-btn-active")) {
+        btn.classList.remove("btn-primary");
+        btn.classList.add("btn-outline-primary");
+        btn.removeAttribute("data-dr-filter-btn-active");
+      }
+      if (clearEl) clearEl.remove();
+    }
+  }
+
   function syncFilterDropdown() {
+    syncFilterButtonState();
     const dd = findFilterDropdown();
     if (!dd) return;
     const menu = dd.querySelector(":scope > form.form-inline > .dropdown-menu");
@@ -2282,6 +2670,7 @@
       filterFallbackMode = false;
       sectionCacheKey = "";
       sectionStringsCache = null;
+      syncFilterButtonState();
       restoreDtListAndPagination();
       if (settingsPageOpen) closeSettingsPage();
       resetRowState();
