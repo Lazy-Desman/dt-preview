@@ -42,28 +42,20 @@ jobs:
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           COMMIT_DATE=$(git show -s --format=%ci HEAD)
-          COMMIT_SUBJECT=$(git show -s --format=%s HEAD)
           NOTES=$(cat <<EOF
-          Rolling build from \`main\`.
-
-          - **Commit:** \`${SHORT_SHA}\`
-          - **Date:** ${COMMIT_DATE}
-          - **Subject:** ${COMMIT_SUBJECT}
-
-          ### Downloads
-          - \`dt-preview-chrome.zip\` — unzip and load the \`dt-preview\` folder in \`chrome://extensions\` (Chrome / Edge / Yandex).
-          - \`dt-preview-firefox.zip\` — archive root contains \`manifest.json\` (Firefox AMO signing / \`web-ext\`).
+          Дата: ${COMMIT_DATE}
+          Коммит: \`${SHORT_SHA}\`
           EOF
           )
 
           if ! gh release view latest >/dev/null 2>&1; then
             gh release create latest dt-preview-firefox.zip dt-preview-chrome.zip \
               --target "$GITHUB_SHA" \
-              --title "DELTARUNE Preview (Latest)" \
+              --title "DELTARUNE Preview" \
               --notes "$NOTES"
           else
             git tag -f latest
             git push -f origin latest
             gh release upload latest dt-preview-firefox.zip dt-preview-chrome.zip --clobber
-            gh release edit latest --title "DELTARUNE Preview (Latest)" --notes "$NOTES"
+            gh release edit latest --title "DELTARUNE Preview" --notes "$NOTES"
           fi
