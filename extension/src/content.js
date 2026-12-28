@@ -1,0 +1,470 @@
+/* DELTARUNE Preview — content script for desmantranslate.ddns.net */
+(function () {
+  "use strict";
+
+  const ext = globalThis.browser || globalThis.chrome;
+  if (!ext) return;
+
+  const engine = globalThis.DRPreviewEngine;
+  if (!engine) return;
+
+  let fontsData = null;
+  let enData = null;
+  let subsData = null;
+  let bitmapFonts = null; // loaded once at init
+  let settings = { ...engine.DEFAULT_SETTINGS };
+  let vectorFontFamily = null;
+  let customFontLoaded = false;
+  let lastKey = "";
+  let ctxOverride = "auto"; // per-string, in-memory only
+  let faceOverride = "auto"; // per-string, in-memory only
+  let debounceTimer = null;
+  let mo = null;
+  let boundTextarea = null; // track the textarea node we've bound
+
+  /* ── Data loading ──────────────────────────────────────────── */
+
+  async function loadData() {
+    const [f, e, s] = await Promise.all([
+      fetch(ext.runtime.getURL("data/fonts.json")).then((r) => r.json()),
+      fetch(ext.runtime.getURL("data/en.json")).then((r) => r.json()),
+      fetch(ext.runtime.getURL("data/subs.json")).then((r) => r.json()),
+    ]);
+    fontsData = f;
+    enData = e;
+    subsData = s;
+  }
+
+  async function loadSettings() {
+    const stored = await ext.storage.local.get(engine.DEFAULT_SETTINGS);
+    settings = { ...engine.DEFAULT_SETTINGS, ...stored };
+    return settings;
+  }
+
+  /* ── Font loading ──────────────────────────────────────────── */
+
+  async function ensureVectorFont() {
+    if (settings.fontMode === "operator") {
+      if (!document.fonts.check('12px "DR8BitOperator", monospace')) {
+        try {
+          const ff = new FontFace(
+            "DR8BitOperator",
+            `url(${ext.runtime.getURL("assets/fonts/8bitOperatorPlus-Regular.ttf")})`
+          );
+          await ff.load();
+          document.fonts.add(ff);
+        } catch (e) {
+          console.warn("[DRPreview] operator font load error:", e);
+        }
+      }
+      vectorFontFamily = "DR8BitOperator";
+      return;
+    }
+    if (settings.fontMode === "custom" && settings.customFontDataUrl) {
+      if (!customFontLoaded) {
+        try {
+          const ff = new FontFace("DRCustomFont", `url(${settings.customFontDataUrl})`);
+          await ff.load();
+          document.fonts.add(ff);
+          customFontLoaded = true;
+        } catch (e) {
+          console.warn("[DRPreview] custom font load error:", e);
+        }
+      }
+      vectorFontFamily = "DRCustomFont";
+      return;
+    }
+    vectorFontFamily = null;
+  }
+
+  /* ── DOM helpers ───────────────────────────────────────────── */
+
+  function findEditorPanel() {
+    const cols = document.querySelectorAll(".col-md-4");
+    for (const col of cols) {
+      const ta = col.querySelector('textarea.form-control[placeholder*="перевод"]');
+      if (ta) return { col, ta };
+    }
+    for (const col of document.querySelectorAll(".col-md-4")) {
+      const ta = col.querySelector("textarea.form-control");
+      if (ta) return { col, ta };
+    }
+    return null;
+  }
+
+  function findAddButton(panelCol) {
+    const btns = panelCol.querySelectorAll("button.btn-outline-success");
+    for (const b of btns) {
+      if (b.textContent && b.textContent.trim().indexOf("Добавить перевод") >= 0) {
+        return b;
+      }
+    }
+    return panelCol.querySelector("button.btn-outline-success");
+  }
+
+  function findActiveKey() {
+    const rows = document.querySelectorAll('div[id^="str"]');
+    for (const row of rows) {
+      let bg = row.style.backgroundColor;
+      if (bg) bg = bg.replace(/\s+/g, "").toLowerCase();
+      if (bg === "rgb(240,240,240)" || bg === "#f0f0f0") {
+        const italic = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
+        if (italic && italic.textContent) {
+          return italic.textContent.trim();
+        }
+      }
+    }
+    return null;
+  }
+
+  function findInsertionPoint(addBtn) {
+    let node = addBtn;
+    while (node && node.parentElement) {
+      if (node.parentElement.classList.contains("col-md-4") && node.parentElement !== node) {
+        let wrapper = addBtn.parentElement;
+        while (wrapper && wrapper !== node.parentElement) {
+          if (
+            wrapper.classList.contains("d-flex") ||
+            (wrapper.style &&
+              (wrapper.style.display === "flex" || getComputedStyle(wrapper).display === "flex"))
+          ) {
+            return wrapper;
+          }
+          wrapper = wrapper.parentElement;
+        }
+        return addBtn.parentElement;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  /* ── Build measure context ─────────────────────────────────── */
+
+  function buildMeasureCtx(ctxDef) {
+    if (
+      settings.fontMode === "operator" ||
+      (settings.fontMode === "custom" && vectorFontFamily)
+    ) {
+      const offscreen = document.createElement("canvas");
+      const mctx = offscreen.getContext("2d");
+      if (mctx) {
+        const vp = Math.round(ctxDef.vspace * 0.72);
+        mctx.font = `${vp}px "${vectorFontFamily}", monospace`;
+        return {
+          fontFamily: vectorFontFamily,
+          measureText: (ch) => mctx.measureText(ch),
+        };
+      }
+    }
+    return null;
+  }
+
+  /* ── Widget rendering (in-place update) ────────────────────── */
+
+  function buildWidget(key, text, enText) {
+    const root = document.createElement("div");
+    root.id = "dr-preview-root";
+    root.className = "dr-card";
+
+    const ctxGuess = engine.guessCtx(key, text, enText);
+    const faceGuess = engine.guessFace(text, enText);
+
+    const ctx = ctxOverride !== "auto" ? ctxOverride : ctxGuess;
+    const face = faceOverride !== "auto" ? faceOverride === "portrait" : faceGuess;
+
+    const ctxDef = engine.DEFAULT_CTX[ctx] || engine.DEFAULT_CTX.dw;
+
+    const expanded = engine.expandSubs(key, text, subsData);
+
+    let bitmapFont = null;
+    if (settings.fontMode === "bitmap" && bitmapFonts) {
+      bitmapFont = bitmapFonts[ctxDef.font] || bitmapFonts.fnt_main;
+    }
+
+    const measureCtx = buildMeasureCtx(ctxDef);
+
+    const runs = engine.formatText(expanded, ctxDef, face, settings, bitmapFont, measureCtx);
+    const lay = engine.layoutText(runs, ctxDef, face, settings, bitmapFont, measureCtx);
+
+    const badgeOk = !lay.overflowX && !lay.overflowY;
+
+    // Header
+    const header = document.createElement("div");
+    header.className = "dr-header";
+
+    const title = document.createElement("span");
+    title.className = "dr-title";
+    const badge = document.createElement("span");
+    badge.className = badgeOk ? "dr-badge-ok" : "dr-badge-warn";
+    badge.textContent = badgeOk ? "✓ Влезает" : "⚠ Вылезает";
+    title.appendChild(badge);
+
+    const typeLabel = document.createElement("span");
+    typeLabel.className = "dr-type-label";
+    typeLabel.textContent = ctxDef.name || ctx;
+    title.appendChild(typeLabel);
+    header.appendChild(title);
+
+    // Controls
+    const controls = document.createElement("div");
+    controls.className = "dr-controls";
+
+    const ctxSelect = document.createElement("select");
+    ctxSelect.className = "dr-select";
+    const ctxOpts = ["auto", "dw", "lw", "battle", "balloon", "ui"];
+    for (const o of ctxOpts) {
+      const opt = document.createElement("option");
+      opt.value = o;
+      opt.textContent =
+        o === "auto"
+          ? `Авто (${ctxGuess})`
+          : (engine.DEFAULT_CTX[o] && engine.DEFAULT_CTX[o].name) || o;
+      if (ctxOverride === o) opt.selected = true;
+      ctxSelect.appendChild(opt);
+    }
+    ctxSelect.addEventListener("change", () => {
+      ctxOverride = ctxSelect.value;
+      render();
+    });
+
+    const faceSelect = document.createElement("select");
+    faceSelect.className = "dr-select";
+    const faceOpts = [
+      ["auto", `Авто (${faceGuess ? "да" : "нет"})`],
+      ["portrait", "Портрет"],
+      ["none", "Без портрета"],
+    ];
+    for (const [v, l] of faceOpts) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = l;
+      if (faceOverride === v) opt.selected = true;
+      faceSelect.appendChild(opt);
+    }
+    faceSelect.addEventListener("change", () => {
+      faceOverride = faceSelect.value;
+      render();
+    });
+
+    const collapseBtn = document.createElement("button");
+    collapseBtn.className = "dr-btn";
+    collapseBtn.textContent = settings.collapsed ? "+" : "−";
+    collapseBtn.title = "Свернуть/развернуть";
+    collapseBtn.addEventListener("click", () => {
+      settings.collapsed = !settings.collapsed;
+      ext.storage.local.set({ collapsed: settings.collapsed });
+      render();
+    });
+
+    controls.appendChild(ctxSelect);
+    controls.appendChild(faceSelect);
+    controls.appendChild(collapseBtn);
+    header.appendChild(controls);
+    root.appendChild(header);
+
+    // Canvas container
+    const canvasWrap = document.createElement("div");
+    canvasWrap.className = "dr-canvas-wrap";
+    if (settings.collapsed) canvasWrap.style.display = "none";
+
+    const canvas = document.createElement("canvas");
+    canvas.className = "dr-preview-canvas";
+
+    engine.drawPreview(canvas, {
+      ctx: ctxDef,
+      face: face,
+      lay: lay,
+      bitmapFont: bitmapFont,
+      vectorFontFamily: vectorFontFamily,
+      settings: settings,
+    });
+
+    canvasWrap.appendChild(canvas);
+    root.appendChild(canvasWrap);
+
+    // Footer
+    const footer = document.createElement("div");
+    footer.className = "dr-footer";
+
+    const keyEl = document.createElement("div");
+    keyEl.className = "dr-key";
+    keyEl.textContent = key || "(нет ключа)";
+    keyEl.title = key || "";
+    footer.appendChild(keyEl);
+
+    const metrics = document.createElement("div");
+    metrics.className = "dr-metrics";
+    const widthsStr = lay.lineWidths.length ? lay.lineWidths.join(", ") : "0";
+    if (ctxDef.wrap) {
+      metrics.textContent =
+        `Лимит: ${Math.round(lay.innerLimitPx)} px${face ? " (портрет)" : ""} · ` +
+        `Строк: ${lay.lines.length}/${ctxDef.lines} · ` +
+        `Ширины: ${widthsStr} px`;
+    } else {
+      metrics.textContent = `Ручной перенос · Ширины: ${widthsStr} px`;
+    }
+    footer.appendChild(metrics);
+
+    if (settings.showEnRef && enText) {
+      const enRef = document.createElement("div");
+      enRef.className = "dr-enref";
+      enRef.textContent = "EN: " + enText;
+      footer.appendChild(enRef);
+    }
+
+    root.appendChild(footer);
+    return root;
+  }
+
+  /* ── Main render (in-place update) ─────────────────────────── */
+
+  function removeExisting() {
+    const old = document.getElementById("dr-preview-root");
+    if (old) old.remove();
+  }
+
+  async function render() {
+    if (!fontsData || !enData) return;
+    const panel = findEditorPanel();
+    if (!panel) return;
+    attachListeners();
+    const { col, ta } = panel;
+    const addBtn = findAddButton(col);
+    if (!addBtn) return;
+
+    const key = findActiveKey() || lastKey;
+    if (!key) return;
+
+    // Reset overrides BEFORE updating lastKey
+    if (key !== lastKey) {
+      ctxOverride = "auto";
+      faceOverride = "auto";
+    }
+    lastKey = key;
+
+    await ensureVectorFont();
+
+    const text = ta.value || "";
+    const enText = enData[key] || "";
+
+    removeExisting();
+
+    const widget = buildWidget(key, text, enText);
+    const insertBefore = findInsertionPoint(addBtn) || addBtn.parentElement;
+    if (insertBefore && insertBefore.parentNode) {
+      insertBefore.parentNode.insertBefore(widget, insertBefore);
+    } else {
+      col.insertBefore(widget, addBtn);
+    }
+  }
+
+  /* ── Events ────────────────────────────────────────────────── */
+
+  function debouncedRender(delay) {
+    clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(render, delay || 120);
+  }
+
+  function attachListeners() {
+    const panel = findEditorPanel();
+    if (!panel || !panel.ta) return;
+    // Re-bind if React replaced the textarea
+    if (panel.ta !== boundTextarea) {
+      if (boundTextarea) {
+        // Old listeners will be GC'd with the old node
+      }
+      boundTextarea = panel.ta;
+      boundTextarea.addEventListener("input", () => debouncedRender(100));
+      boundTextarea.addEventListener("keyup", () => debouncedRender(100));
+      boundTextarea.addEventListener("change", () => debouncedRender(100));
+    }
+  }
+
+  function setupObserver() {
+    if (mo) mo.disconnect();
+    mo = new MutationObserver((mutations) => {
+      // Ignore mutations inside #dr-preview-root to prevent feedback loop
+      for (const m of mutations) {
+        if (
+          m.target &&
+          (m.target.id === "dr-preview-root" ||
+            (m.target.parentElement && m.target.parentElement.id === "dr-preview-root") ||
+            (m.target.nodeType === 1 && m.target.closest("#dr-preview-root")))
+        ) {
+          return; // skip this batch
+        }
+        // Also skip if added/removed nodes are inside dr-preview-root
+        if (m.addedNodes && m.addedNodes.length > 0) {
+          let skip = false;
+          for (const n of m.addedNodes) {
+            if (n.nodeType === 1 && (n.id === "dr-preview-root" || n.closest?.("#dr-preview-root"))) {
+              skip = true;
+              break;
+            }
+          }
+          if (skip) return;
+        }
+        if (m.removedNodes && m.removedNodes.length > 0) {
+          let skip = false;
+          for (const n of m.removedNodes) {
+            if (n.nodeType === 1 && (n.id === "dr-preview-root" || n.closest?.("#dr-preview-root"))) {
+              skip = true;
+              break;
+            }
+          }
+          if (skip) return;
+        }
+      }
+      debouncedRender(200);
+    });
+    mo.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["style"],
+    });
+    document.addEventListener("click", () => debouncedRender(80), true);
+  }
+
+  /* ── Storage changes ───────────────────────────────────────── */
+
+  ext.storage.onChanged.addListener((changes, area) => {
+    if (area !== "local") return;
+    let changed = false;
+    for (const k of Object.keys(engine.DEFAULT_SETTINGS)) {
+      if (changes[k] && changes[k].newValue !== settings[k]) {
+        settings[k] = changes[k].newValue;
+        changed = true;
+      }
+    }
+    // Hot-reload custom font when URL changes
+    if (changes.customFontDataUrl) {
+      customFontLoaded = false;
+      ensureVectorFont().then(() => debouncedRender(100));
+      return;
+    }
+    if (changes.fontMode || changed) {
+      ensureVectorFont().then(() => debouncedRender(100));
+    }
+  });
+
+  /* ── Init ──────────────────────────────────────────────────── */
+
+  async function init() {
+    await loadData();
+    await loadSettings();
+    bitmapFonts = engine.loadBitmapFonts(fontsData);
+    await bitmapFonts.ready;
+    await ensureVectorFont();
+    attachListeners();
+    setupObserver();
+    debouncedRender(300);
+  }
+
+  if (document.readyState === "complete" || document.readyState === "interactive") {
+    init();
+  } else {
+    window.addEventListener("DOMContentLoaded", init);
+  }
+})();

@@ -1,0 +1,695 @@
+/*
+ * DRPreviewEngine — DELTARUNE in-game text preview engine
+ * Works as a browser content script (globalThis.DRPreviewEngine) and in Node.js.
+ * Pure, dependency-free port of the obj_writer text model from Deltarune_LineChecker.html.
+ */
+(function () {
+  "use strict";
+
+  /* ── Constants ─────────────────────────────────────────────── */
+
+  const DEFAULT_CTX = {
+    dw: {
+      name: "Тёмный мир · диалог",
+      font: "fnt_mainbig",
+      chars: 33,
+      faceChars: 26,
+      faceX: 116,
+      hspace: 16,
+      vspace: 36,
+      lines: 3,
+      wrap: true,
+      scale: 1,
+    },
+    lw: {
+      name: "Светлый мир · диалог",
+      font: "fnt_main",
+      chars: 33,
+      faceChars: 26,
+      faceX: 58,
+      hspace: 8,
+      vspace: 18,
+      lines: 3,
+      wrap: true,
+      scale: 2,
+    },
+    battle: {
+      name: "Бой · текст",
+      font: "fnt_mainbig",
+      chars: 37,
+      faceChars: 29,
+      faceX: 116,
+      hspace: 16,
+      vspace: 36,
+      lines: 3,
+      wrap: true,
+      scale: 1,
+    },
+    balloon: {
+      name: "Облачко · ручные переносы",
+      font: "fnt_dotumche",
+      chars: 0,
+      faceChars: 0,
+      faceX: 0,
+      hspace: 9,
+      vspace: 20,
+      lines: 0,
+      wrap: false,
+      scale: 2,
+      ink: "#000000",
+      paper: "#ffffff",
+    },
+    ui: {
+      name: "Интерфейс / меню",
+      font: "fnt_main",
+      chars: 0,
+      faceChars: 0,
+      faceX: 0,
+      hspace: 8,
+      vspace: 18,
+      lines: 0,
+      wrap: false,
+      scale: 2,
+      hashNewline: true,
+    },
+  };
+
+  const DEFAULT_SETTINGS = {
+    fontMode: "bitmap",
+    customFontName: "",
+    customFontDataUrl: "",
+    wrapMode: "px",
+    pipeMode: "hspace",
+    letterSpacing: 0,
+    showEnRef: true,
+    collapsed: false,
+  };
+
+  const COLORS = {
+    R: "#ff0000",
+    B: "#0000ff",
+    Y: "#ffff00",
+    G: "#00ff00",
+    W: "#ffffff",
+    X: "#000000",
+    P: "#800080",
+    M: "#800000",
+    S: "#ff80ff",
+    V: "#80ff80",
+    a: "#84f9ff",
+    y: "#fff8a1",
+    g: "#aeffbc",
+    o: "#ffac87",
+    s: "#e2a8fc",
+    p: "#ff8a90",
+    b: "#86a7ff",
+  };
+
+  /* ── Helpers ───────────────────────────────────────────────── */
+
+  function stripCodes(s) {
+    return s
+      .replace(/\\../g, "")
+      .replace(/\^\d/g, "")
+      .replace(/[\/%]+$/g, "");
+  }
+
+  function guessCtx(key, text, enText) {
+    const ref = enText != null && enText !== "" ? enText : text || "";
+    const obj = (key || "").split("_slash_")[0];
+    const t = stripCodes(ref).replace(/~\d/g, "").replace(/^[\s|]+/, "");
+
+    const battle = /_enemy|scr_monster|battle|scr_spell|scr_mercy|_boss|recruit|scr_act/i.test(obj);
+    const light =
+      /LW|town|festival|noellehouse|church_entrance|krisroom|hospital|school|diner|library|beach|_light/i.test(obj);
+
+    // 1. UI check (must come before "*" check)
+    if (
+      /^DEVICE_|_menu|Draw_|scr_iteminfo|scr_armorinfo|scr_weaponinfo|scr_spellinfo|scr_recruit_info|scr_monstersetup|scr_itemuse|name/i.test(
+        key || ""
+      ) &&
+      !t.startsWith("*")
+    ) {
+      return "ui";
+    }
+    // 2. Dialogue lines starting with "*" → dw/lw/battle
+    if (t.startsWith("*")) {
+      return battle ? "battle" : light ? "lw" : "dw";
+    }
+    // 3. Balloon: ref ends with "/" or "/%" or "%"
+    if (/\/%?$|%$/.test(ref.replace(/`./g, ""))) {
+      return "balloon";
+    }
+    // 4. Fallback
+    return "ui";
+  }
+
+  function guessFace(text, enText) {
+    const rx = /\\E[0-9A-Za-z]|\\F[^0]/;
+    return rx.test(text || "") || (enText ? rx.test(enText) : false);
+  }
+
+  function expandSubs(key, text, subsMap) {
+    if (!text || !subsMap || !subsMap[key]) return text;
+    const arr = subsMap[key];
+    return text.replace(/~(\d)/g, (_, d) => {
+      const idx = Number(d) - 1;
+      return arr[idx] != null ? arr[idx] : "";
+    });
+  }
+
+  /* ── Bitmap font loading (Promise + .ready) ────────────────── */
+
+  function loadBitmapFonts(fontsJson) {
+    const out = {};
+    const entries = Object.entries(fontsJson || {});
+
+    const ImageCtor =
+      typeof globalThis !== "undefined" && typeof globalThis.Image !== "undefined" ? globalThis.Image : null;
+
+    let pending = 0;
+    let resolveFn = null;
+    const readyP = new Promise((res) => {
+      resolveFn = res;
+    });
+
+    if (entries.length === 0) {
+      out.ready = readyP;
+      Promise.resolve().then(() => resolveFn());
+      return out;
+    }
+
+    const settled = new Set();
+
+    for (const [name, f] of entries) {
+      const glyphs = new Map();
+      for (const [code, g] of Object.entries(f.glyphs || {})) {
+        glyphs.set(Number(code), {
+          x: g[0],
+          y: g[1],
+          w: g[2],
+          h: g[3],
+          shift: g[4],
+          offset: g[5],
+        });
+      }
+
+      const entry = {
+        name: f.family || name,
+        size: f.size || 12,
+        img: null,
+        glyphs: glyphs,
+        tint: new Map(),
+      };
+
+      if (ImageCtor && f.png) {
+        const img = new ImageCtor();
+        entry.img = img;
+        pending++;
+        img.addEventListener("load", () => {
+          settled.add(name);
+          if (settled.size >= pending) resolveFn();
+        });
+        img.addEventListener("error", () => {
+          settled.add(name);
+          if (settled.size >= pending) resolveFn();
+        });
+        img.src = f.png;
+      } else {
+        entry.img = { complete: true, width: 0, height: 0 };
+      }
+
+      out[name] = entry;
+    }
+
+    out.ready = readyP;
+
+    // Node.js: no images to load
+    if (pending === 0) {
+      Promise.resolve().then(() => resolveFn());
+    }
+
+    return out;
+  }
+
+  /* ── Measurement ───────────────────────────────────────────── */
+
+  function measureAdv(ch, ctx, font, settings, measureCtx) {
+    if (ch === "\t") return ctx.hspace;
+    if (settings.fontMode === "bitmap" && font) {
+      const g = font.glyphs.get(ch.charCodeAt(0));
+      if (g) return g.shift + (settings.letterSpacing || 0);
+      return Math.round(font.size / 2);
+    }
+    if (measureCtx && (settings.fontMode === "operator" || settings.fontMode === "custom")) {
+      if (measureCtx.fontFamily) {
+        return measureCtx.measureText(ch).width + (settings.letterSpacing || 0);
+      }
+    }
+    return ctx.hspace;
+  }
+
+  /* ── Formatting (3-char control codes) ─────────────────────── */
+
+  function formatText(text, ctx, face, settings, font, measureCtx) {
+    const runs = [];
+    if (!text) return runs;
+
+    let i = 0;
+    let col = null;
+    let drawAster = true;
+    let buf = "";
+
+    const flush = () => {
+      if (buf) {
+        runs.push({ text: buf, col, kind: "text" });
+        buf = "";
+      }
+    };
+
+    while (i < text.length) {
+      const ch = text[i];
+
+      // Control code \XX (backslash + up to 2 chars)
+      if (ch === "\\" && i + 1 < text.length) {
+        flush();
+        const codeType = text[i + 1];
+
+        // \* — button icon placeholder (2 chars)
+        if (codeType === "*") {
+          runs.push({ text: "", col, kind: "buttonicon" });
+          i += 2;
+          continue;
+        }
+
+        // 3-char codes: \cX, \EX, \FX, \mX, \VX
+        if (i + 2 < text.length) {
+          const param = text[i + 2];
+
+          if (codeType === "c") {
+            if (param === "0" || param === "Z") {
+              col = null;
+            } else if (COLORS[param]) {
+              col = COLORS[param];
+            }
+            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+            i += 3;
+            continue;
+          }
+
+          if (codeType === "E" || codeType === "F") {
+            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+            i += 3;
+            continue;
+          }
+
+          if (codeType === "m") {
+            if (param === "4") drawAster = false;
+            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+            i += 3;
+            continue;
+          }
+
+          if (codeType === "V") {
+            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+            i += 3;
+            continue;
+          }
+        }
+
+        // Unknown 2-char code — skip backslash + 1
+        runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 2) });
+        i += 2;
+        continue;
+      }
+
+      // Pause ^N (2 chars)
+      if (ch === "^" && i + 1 < text.length && /\d/.test(text[i + 1])) {
+        flush();
+        runs.push({ text: "", col, kind: "pause" });
+        i += 2;
+        continue;
+      }
+
+      // Line break &
+      if (ch === "&") {
+        flush();
+        runs.push({ text: "", col, kind: "break" });
+        i += 1;
+        continue;
+      }
+
+      // End markers / and %
+      if (ch === "/" || ch === "%") {
+        flush();
+        runs.push({ text: "", col, kind: "end" });
+        i += 1;
+        continue;
+      }
+
+      // | indent marker
+      if (ch === "|") {
+        flush();
+        runs.push({ text: "", col, kind: "indent" });
+        i += 1;
+        continue;
+      }
+
+      // ` escape — renders next char literally
+      if (ch === "`") {
+        flush();
+        if (i + 1 < text.length) {
+          buf += text[i + 1];
+          i += 2;
+        } else {
+          i += 1;
+        }
+        continue;
+      }
+
+      // # marker (hash newline for ui context)
+      if (ch === "#" && ctx.hashNewline) {
+        flush();
+        runs.push({ text: "", col, kind: "break" });
+        i += 1;
+        continue;
+      }
+
+      buf += ch;
+      i += 1;
+    }
+    flush();
+    return runs;
+  }
+
+  /* ── Layout (word-level wrapping, || indent, x0) ──────────── */
+
+  function layoutText(runs, ctx, face, settings, font, measureCtx) {
+    const x0 = face && ctx.wrap ? ctx.faceX : 0;
+    const limitPx = ctx.wrap
+      ? face
+        ? ctx.faceX + ctx.faceChars * ctx.hspace
+        : ctx.chars * ctx.hspace
+      : Infinity;
+    const innerLimitPx = ctx.wrap
+      ? face
+        ? ctx.faceChars * ctx.hspace
+        : ctx.chars * ctx.hspace
+      : 0;
+
+    const lines = [];
+    let curLine = { glyphs: [], right: x0, indent: 0 };
+    let wx = x0;
+    let aster = false;
+    let rem = -1; // last space glyph index in current line
+    let starIndent = 0;
+
+    const finishLine = () => {
+      if (curLine.glyphs.length > 0 || curLine.indent > 0) {
+        lines.push(curLine);
+      }
+      curLine = { glyphs: [], right: x0, indent: 0 };
+      wx = x0;
+      rem = -1;
+      aster = false;
+    };
+
+    for (const run of runs) {
+      if (run.kind === "break" || run.kind === "end") {
+        finishLine();
+        if (run.kind === "end") break;
+        continue;
+      }
+
+      if (run.kind === "indent") {
+        if (wx === x0 && starIndent > 0) {
+          curLine.indent = starIndent;
+          wx = x0 + starIndent;
+        }
+        continue;
+      }
+
+      if (run.kind === "pause" || run.kind === "tick" || run.kind === "ctrl" || run.kind === "buttonicon") continue;
+
+      for (let ci = 0; ci < run.text.length; ci++) {
+        const ch = run.text[ci];
+        const adv = measureAdv(ch, ctx, font, settings, measureCtx);
+
+        if (ch === "*") aster = true;
+        if (ch === " ") rem = curLine.glyphs.length;
+
+        // Auto-wrap
+        if (ctx.wrap && wx + adv > limitPx + 0.01) {
+          if (settings.wrapMode === "chars" && wx >= limitPx) {
+            if (rem > 1) {
+              // Break at last space
+              const afterSpace = curLine.glyphs.splice(rem);
+              // Drop the space glyph itself
+              if (afterSpace.length && afterSpace[0].ch === " ") afterSpace.shift();
+              curLine.right =
+                curLine.glyphs.length > 0
+                  ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
+                  : x0;
+              finishLine();
+              // Re-add remaining glyphs on new line
+              for (const g of afterSpace) {
+                g.x = wx;
+                wx += g.w;
+                curLine.glyphs.push(g);
+                curLine.right = Math.max(curLine.right, g.x + g.w);
+              }
+              rem = -1;
+            } else {
+              finishLine();
+            }
+          } else if (settings.wrapMode !== "chars") {
+            // px mode: break at rem if possible
+            if (rem > 1) {
+              const afterSpace = curLine.glyphs.splice(rem);
+              if (afterSpace.length && afterSpace[0].ch === " ") afterSpace.shift();
+              curLine.right =
+                curLine.glyphs.length > 0
+                  ? curLine.glyphs[curLine.glyphs.length - 1].x + curLine.glyphs[curLine.glyphs.length - 1].w
+                  : x0;
+              finishLine();
+              for (const g of afterSpace) {
+                g.x = wx;
+                wx += g.w;
+                curLine.glyphs.push(g);
+                curLine.right = Math.max(curLine.right, g.x + g.w);
+              }
+              rem = -1;
+            } else {
+              finishLine();
+            }
+          }
+          // Apply star indent on continuation
+          if (starIndent > 0 && wx === x0) {
+            curLine.indent = starIndent;
+            wx = x0 + starIndent;
+          }
+        }
+
+        const gx = wx;
+        const gw = adv;
+        curLine.glyphs.push({
+          ch: ch,
+          x: gx,
+          w: gw,
+          col: run.col,
+          line: lines.length,
+        });
+        wx += adv;
+        curLine.right = Math.max(curLine.right, gx + gw);
+      }
+    }
+
+    // Push final line
+    if (curLine.glyphs.length > 0 || curLine.indent > 0) {
+      lines.push(curLine);
+    }
+
+    // Compute starIndent from first line
+    if (lines.length > 0) {
+      const fg = lines[0].glyphs;
+      if (fg.length >= 2 && fg[0].ch === "*" && fg[1].ch === " ") {
+        const starAdv = measureAdv("*", ctx, font, settings, measureCtx);
+        const spaceAdv = measureAdv(" ", ctx, font, settings, measureCtx);
+        starIndent = starAdv + spaceAdv;
+      }
+    }
+
+    // Apply starIndent to continuation lines
+    for (let i = 1; i < lines.length; i++) {
+      if (lines[i].indent === 0 && starIndent > 0) {
+        lines[i].indent = starIndent;
+        for (const g of lines[i].glyphs) {
+          g.x += starIndent;
+        }
+        lines[i].right += starIndent;
+      }
+    }
+
+    const lineWidths = lines.map((l) => Math.max(0, Math.round(l.right - x0)));
+
+    const overflowY = ctx.wrap && lines.length > ctx.lines;
+    const overflowX = ctx.wrap && lines.some((l) => l.right > limitPx + 0.5);
+
+    return {
+      lines: lines,
+      limitPx: limitPx,
+      innerLimitPx: innerLimitPx,
+      overflowY: overflowY,
+      overflowX: overflowX,
+      lineCount: lines.length,
+      lineWidths: lineWidths,
+      x0: x0,
+    };
+  }
+
+  /* ── Drawing (exact framing from Deltarune_LineChecker.html) ─ */
+
+  function drawPreview(canvas, opts) {
+    const { ctx, face, lay, bitmapFont, vectorFontFamily, settings } = opts;
+    const g = canvas.getContext("2d");
+    if (!g) return;
+
+    const pad = Math.round(ctx.hspace * 1.5);
+    const innerW = ctx.wrap
+      ? ctx.chars * ctx.hspace
+      : Math.max(120, ...lay.lines.map((l) => l.right)) + 4;
+    const rows = Math.max(ctx.lines || 1, lay.lines.length);
+    const W = innerW + pad * 2;
+    const H = rows * ctx.vspace + pad * 2;
+    const sc = ctx.scale || 1;
+
+    canvas.width = W * sc;
+    canvas.height = H * sc;
+    g.imageSmoothingEnabled = false;
+    g.setTransform(sc, 0, 0, sc, 0, 0);
+
+    // Background
+    g.fillStyle = ctx.paper || "#000000";
+    g.fillRect(0, 0, W, H);
+
+    // Frame
+    if (ctx.wrap) {
+      const boxH = ctx.lines * ctx.vspace + pad * 2;
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = Math.max(2, ctx.hspace / 4);
+      g.strokeRect(
+        g.lineWidth / 2,
+        g.lineWidth / 2,
+        W - g.lineWidth,
+        boxH - g.lineWidth
+      );
+
+      // Red overflow band below boxH
+      if (rows > ctx.lines) {
+        g.fillStyle = "rgba(211,58,44,0.28)";
+        g.fillRect(0, boxH, W, H - boxH);
+      }
+
+      // Dashed red limit line
+      g.strokeStyle = "rgba(255,90,80,0.75)";
+      g.setLineDash([4, 4]);
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(pad + lay.limitPx + 0.5, 0);
+      g.lineTo(pad + lay.limitPx + 0.5, H);
+      g.stroke();
+      g.setLineDash([]);
+
+      // Portrait placeholder box
+      if (face && ctx.faceX > 0) {
+        g.fillStyle = "#2b2b33";
+        g.fillRect(pad - 4, pad - 2, ctx.faceX - 14, Math.min(ctx.faceX - 14, ctx.lines * ctx.vspace - 4));
+        g.fillStyle = "#77778a";
+        g.font = `${Math.round(ctx.hspace * 0.75)}px system-ui`;
+        g.textBaseline = "top";
+        g.fillText("портрет", pad, pad + 4);
+      }
+    } else if (ctx.paper) {
+      g.strokeStyle = "#000000";
+      g.lineWidth = 1;
+      g.strokeRect(0.5, 0.5, W - 1, H - 1);
+    }
+
+    // Render glyphs
+    const vectorFontPx = Math.round(ctx.vspace * 0.72);
+    const defaultInk = ctx.ink || "#ffffff";
+
+    for (const line of lay.lines) {
+      for (const q of line.glyphs) {
+        const isOverflow =
+          ctx.wrap && (q.line >= ctx.lines || q.x + q.w > lay.limitPx + 0.5);
+        const col = isOverflow ? "#ff5a4e" : q.col || defaultInk;
+
+        if (bitmapFont) {
+          const code = q.ch.charCodeAt(0);
+          const glyph = bitmapFont.glyphs.get(code);
+          if (glyph && bitmapFont.img && bitmapFont.img.complete) {
+            let tintCanvas = bitmapFont.tint.get(col);
+            if (!tintCanvas) {
+              tintCanvas = document.createElement("canvas");
+              tintCanvas.width = bitmapFont.img.width || 1;
+              tintCanvas.height = bitmapFont.img.height || 1;
+              const tc = tintCanvas.getContext("2d");
+              tc.drawImage(bitmapFont.img, 0, 0);
+              tc.globalCompositeOperation = "source-in";
+              tc.fillStyle = col;
+              tc.fillRect(0, 0, tintCanvas.width, tintCanvas.height);
+              bitmapFont.tint.set(col, tintCanvas);
+            }
+            // glyph.offset is X offset
+            g.drawImage(
+              tintCanvas,
+              glyph.x,
+              glyph.y,
+              glyph.w,
+              glyph.h,
+              pad + q.x + (glyph.offset || 0),
+              pad + q.line * ctx.vspace,
+              glyph.w,
+              glyph.h
+            );
+          }
+        } else if (vectorFontFamily) {
+          g.font = `${vectorFontPx}px "${vectorFontFamily}", monospace`;
+          g.textBaseline = "top";
+          g.fillStyle = col;
+          g.fillText(q.ch, pad + q.x, pad + q.line * ctx.vspace);
+        } else {
+          g.font = `${vectorFontPx}px monospace`;
+          g.textBaseline = "top";
+          g.fillStyle = col;
+          g.fillText(q.ch, pad + q.x, pad + q.line * ctx.vspace);
+        }
+      }
+    }
+  }
+
+  /* ── Public API ────────────────────────────────────────────── */
+
+  const api = {
+    DEFAULT_CTX: DEFAULT_CTX,
+    DEFAULT_SETTINGS: DEFAULT_SETTINGS,
+    COLORS: COLORS,
+    stripCodes: stripCodes,
+    guessCtx: guessCtx,
+    guessFace: guessFace,
+    expandSubs: expandSubs,
+    loadBitmapFonts: loadBitmapFonts,
+    measureAdv: measureAdv,
+    formatText: formatText,
+    layoutText: layoutText,
+    drawPreview: drawPreview,
+  };
+
+  if (typeof globalThis !== "undefined") {
+    globalThis.DRPreviewEngine = api;
+  }
+  if (typeof module !== "undefined" && module.exports) {
+    module.exports = api;
+  }
+})();

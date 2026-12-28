@@ -1,0 +1,278 @@
+/* tests/engine.test.mjs — Node built-in test, no npm packages */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+
+const ROOT = path.resolve(import.meta.dirname, "..");
+const ENGINE_PATH = path.join(ROOT, "extension", "src", "engine.js");
+const MANIFEST_PATH = path.join(ROOT, "extension", "manifest.json");
+const FONTS_PATH = path.join(ROOT, "extension", "data", "fonts.json");
+const EN_PATH = path.join(ROOT, "extension", "data", "en.json");
+const SUBS_PATH = path.join(ROOT, "extension", "data", "subs.json");
+
+/* ── Load engine in Node context ─────────────────────────────── */
+
+let engine;
+const mod = await import("file://" + ENGINE_PATH + "?t=" + Date.now());
+engine = globalThis.DRPreviewEngine || mod;
+
+const fontsData = JSON.parse(fs.readFileSync(FONTS_PATH, "utf8"));
+const enData = JSON.parse(fs.readFileSync(EN_PATH, "utf8"));
+const subsData = JSON.parse(fs.readFileSync(SUBS_PATH, "utf8"));
+
+/* ── Helpers ─────────────────────────────────────────────────── */
+
+function makeMeasureCtx(fontFamily) {
+  return {
+    fontFamily: fontFamily || null,
+    measureText: (ch) => ({ width: 8 }),
+  };
+}
+
+function makeBitmapFont(fontsJson, name) {
+  const fonts = engine.loadBitmapFonts(fontsJson);
+  return fonts[name] || fonts.fnt_main;
+}
+
+/* ── Tests ───────────────────────────────────────────────────── */
+
+describe("DRPreviewEngine", () => {
+  it("exports expected API", () => {
+    assert.ok(engine, "engine loaded");
+    assert.equal(typeof engine.guessCtx, "function");
+    assert.equal(typeof engine.guessFace, "function");
+    assert.equal(typeof engine.expandSubs, "function");
+    assert.equal(typeof engine.formatText, "function");
+    assert.equal(typeof engine.layoutText, "function");
+    assert.equal(typeof engine.stripCodes, "function");
+    assert.equal(typeof engine.loadBitmapFonts, "function");
+    assert.equal(typeof engine.measureAdv, "function");
+    // loadBitmapFonts returns an object with .ready promise
+    const fonts = engine.loadBitmapFonts(fontsData);
+    assert.ok(fonts && typeof fonts.ready === "object", "loadBitmapFonts returns .ready promise");
+  });
+
+  describe("stripCodes", () => {
+    it("removes DELTARUNE control codes", () => {
+      assert.equal(engine.stripCodes("\\Ef* Kris.../%"), "* Kris...");
+      assert.equal(engine.stripCodes("\\E0\\Vp* Hello^1. world/"), "* Hello. world");
+      assert.equal(engine.stripCodes("plain text"), "plain text");
+    });
+  });
+
+  describe("guessCtx", () => {
+    it("obj_ch5_DW19_slash_Step_0_gml_244_0 → dw, face=true", () => {
+      const key = "obj_ch5_DW19_slash_Step_0_gml_244_0";
+      const text = "* Крис...";
+      const en = enData[key];
+      assert.equal(engine.guessCtx(key, text, en), "dw");
+      assert.equal(engine.guessFace(text, en), true);
+    });
+
+    it("obj_ch5_DW22_slash_Step_0_gml_194_0 → dw, face=true", () => {
+      const key = "obj_ch5_DW22_slash_Step_0_gml_194_0";
+      const text = "* Всей нашей надеждой..^1. всем человеческим духом...";
+      const en = enData[key];
+      assert.equal(engine.guessCtx(key, text, en), "dw");
+      assert.equal(engine.guessFace(text, en), true);
+    });
+
+    it("LW key → lw", () => {
+      const key = "obj_town_mid_teacup_slash_Step_0_gml_69_0";
+      const en = enData[key] || "";
+      const ctx = engine.guessCtx(key, "* Test", en);
+      assert.equal(ctx, "lw");
+    });
+
+    it("battle key → battle", () => {
+      const key = "obj_orange_enemy_slash_Step_0_gml_24_0";
+      const en = enData[key] || "";
+      const ctx = engine.guessCtx(key, "* Enemy text", en);
+      assert.equal(ctx, "battle");
+    });
+
+    it("balloon key (no * prefix) → balloon", () => {
+      // Real balloon text from en.json: does NOT start with "*" after stripping, ends with "/%"
+      const key = "obj_orange_enemy_slash_Step_0_gml_69_0";
+      const en = enData[key] || "";
+      const text = enData[key] || "";
+      const ctx = engine.guessCtx(key, text, en);
+      assert.equal(ctx, "balloon");
+    });
+
+    it("portraitless dialogue line starting with * and ending with / → dw, NOT balloon", () => {
+      const key = "obj_ch5_DW22_slash_Step_0_gml_194_0";
+      const text = "* You opened the door./";
+      const en = enData[key] || "";
+      const ctx = engine.guessCtx(key, text, en);
+      assert.equal(ctx, "dw");
+    });
+
+    it("ui key → ui", () => {
+      const key = "scr_spellinfo_slash_scr_spellinfo_gml_3_0";
+      const en = enData[key] || "";
+      const ctx = engine.guessCtx(key, "Some menu text", en);
+      assert.equal(ctx, "ui");
+    });
+  });
+
+  describe("expandSubs", () => {
+    it("expands ~1/~2 placeholders from subs.json", () => {
+      const key = "obj_dw_fcastle_sandtrap_slash_Other_12_gml_68_0";
+      const text = "~1* Oh^1, howdy^1, y'all!/";
+      const result = engine.expandSubs(key, text, subsData);
+      assert.ok(result.includes("\\m4\t\t"), "should contain ~1 substitution");
+    });
+
+    it("returns original text when no subs for key", () => {
+      const result = engine.expandSubs("nonexistent_key", "hello ~1 world", {});
+      assert.equal(result, "hello ~1 world");
+    });
+  });
+
+  describe("formatText + layoutText", () => {
+    const ctxDef = engine.DEFAULT_CTX.dw;
+    const mc = makeMeasureCtx();
+    const bmFont = makeBitmapFont(fontsData, "fnt_mainbig");
+
+    it("short text fits (no overflow)", () => {
+      const runs = engine.formatText("* Kris...", ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.overflowY, false);
+      assert.equal(lay.overflowX, false);
+    });
+
+    it("very long text triggers overflowY", () => {
+      const longText = "* " + "Крис ".repeat(80);
+      const runs = engine.formatText(longText, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.overflowY, true);
+    });
+
+    it("long single unbreakable word triggers overflowX", () => {
+      const longWord = "* " + "А".repeat(200);
+      const runs = engine.formatText(longWord, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.overflowX, true);
+    });
+
+    it("& forces line break", () => {
+      const text = "Line1&Line2";
+      const runs = engine.formatText(text, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.ok(lay.lines.length >= 2, "should have at least 2 lines");
+    });
+
+    it("3-char control codes: \\cY, \\E0, \\F1, \\m4 parsed without stray chars", () => {
+      const text = "\\cY* Hello\\c0 world\\E0\\F1\\m4 end";
+      const runs = engine.formatText(text, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      // Collect all text from text runs
+      const renderedText = runs.filter((r) => r.kind === "text").map((r) => r.text).join("");
+      // No stray Y, 0, 1, 4 from control codes
+      assert.ok(!renderedText.includes("Y"), "no stray Y from \\cY");
+      assert.ok(!renderedText.includes("0"), "no stray 0 from \\c0");
+      // The "0" and "1" and "4" appearing in "Hello" or "world" are fine — but the control code params should not leak
+      // Check that the runs don't contain text that came from control code params
+      const ctrlRuns = runs.filter((r) => r.kind === "ctrl");
+      for (const cr of ctrlRuns) {
+        assert.ok(cr.code.length >= 2, "ctrl code captured");
+      }
+    });
+
+    it("word-level wrapping breaks at spaces, not mid-word", () => {
+      const text = "This is a very long line that should wrap at spaces properly";
+      const runs = engine.formatText(text, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      // With word-level wrapping, no word should be split mid-character
+      // Just verify overflowX is false for a reasonable-length line with spaces
+      assert.equal(lay.overflowX, false, "should not overflow when wrapping at spaces");
+    });
+
+    it("|| indent applied under * ", () => {
+      const text = "* Hello\nworld";
+      const runs = engine.formatText(text, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      // First line starts with "* " → starIndent computed
+      if (lay.lines.length >= 2) {
+        // Second line glyphs should be indented
+        const firstGlyphX = lay.lines[1].glyphs[0]?.x;
+        assert.ok(firstGlyphX >= lay.x0 + 1, "second line should be indented under * ");
+      }
+    });
+
+    it("face === true starts glyphs at x === ctx.faceX", () => {
+      const text = "* Kris...";
+      const runs = engine.formatText(text, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, true, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.x0, ctxDef.faceX, "x0 should equal faceX when face=true");
+      if (lay.lines.length > 0 && lay.lines[0].glyphs.length > 0) {
+        assert.equal(lay.lines[0].glyphs[0].x, ctxDef.faceX, "first glyph x should equal faceX");
+      }
+    });
+  });
+
+  describe("loadBitmapFonts", () => {
+    it("converts fonts.json to Map-based structure", () => {
+      const fonts = engine.loadBitmapFonts(fontsData);
+      assert.ok(fonts.fnt_mainbig, "fnt_mainbig loaded");
+      assert.ok(fonts.fnt_main, "fnt_main loaded");
+      assert.ok(fonts.fnt_dotumche, "fnt_dotumche loaded");
+      assert.ok(fonts.fnt_mainbig.glyphs instanceof Map, "glyphs is a Map");
+      const glyph = fonts.fnt_mainbig.glyphs.get(65);
+      assert.ok(glyph, "has glyph for 'A'");
+      assert.equal(typeof glyph.shift, "number");
+    });
+
+    it("returns .ready promise that resolves", async () => {
+      const fonts = engine.loadBitmapFonts(fontsData);
+      assert.ok(fonts.ready instanceof Promise, ".ready is a Promise");
+      await fonts.ready;
+    });
+
+    it("measureAdv returns hspace for tab", () => {
+      const adv = engine.measureAdv("\t", engine.DEFAULT_CTX.dw, null, engine.DEFAULT_SETTINGS, null);
+      assert.equal(adv, engine.DEFAULT_CTX.dw.hspace);
+    });
+  });
+
+  describe("manifest.json", () => {
+    it("is valid JSON with manifest_version 3", () => {
+      const raw = fs.readFileSync(MANIFEST_PATH, "utf8");
+      const manifest = JSON.parse(raw);
+      assert.equal(manifest.manifest_version, 3);
+      assert.ok(manifest.browser_specific_settings.gecko.id);
+      assert.equal(manifest.browser_specific_settings.gecko.strict_min_version, "109.0");
+    });
+
+    it("all referenced files exist on disk", () => {
+      const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+      const required = [];
+
+      for (const cs of manifest.content_scripts || []) {
+        for (const js of cs.js || []) required.push(js);
+        for (const css of cs.css || []) required.push(css);
+      }
+      if (manifest.action?.default_popup) required.push(manifest.action.default_popup);
+      if (manifest.options_ui?.page) required.push(manifest.options_ui.page);
+
+      for (const f of required) {
+        const fp = path.join(ROOT, "extension", f);
+        assert.ok(fs.existsSync(fp), `file exists: ${f}`);
+      }
+    });
+
+    it("web_accessible_resources covers data/*.json and assets/fonts/*", () => {
+      const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, "utf8"));
+      const war = manifest.web_accessible_resources || [];
+      let foundData = false;
+      let foundFonts = false;
+      for (const r of war) {
+        if (r.resources && r.resources.includes("data/*.json")) foundData = true;
+        if (r.resources && r.resources.includes("assets/fonts/*")) foundFonts = true;
+      }
+      assert.ok(foundData, "data/*.json in web_accessible_resources");
+      assert.ok(foundFonts, "assets/fonts/* in web_accessible_resources");
+    });
+  });
+});

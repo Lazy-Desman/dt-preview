@@ -1,0 +1,121 @@
+/* DELTARUNE Preview — content widget styles */
+
+#dr-preview-root {
+  position: relative;
+  width: 100%;
+  margin: 8px 0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  box-sizing: border-box;
+  z-index: 1000;
+}
+
+#dr-preview-root .dr-card {
+  background: #121218;
+  border: 1px solid #333344;
+  border-radius: 6px;
+  padding: 8px 10px;
+  color: #e0e0e0;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+}
+
+#dr-preview-root .dr-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+#dr-preview-root .dr-title {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#dr-preview-root .dr-badge-ok {
+  color: #4ade80;
+}
+
+#dr-preview-root .dr-badge-warn {
+  color: #f87171;
+}
+
+#dr-preview-root .dr-type-label {
+  font-size: 11px;
+  color: #8888aa;
+  margin-left: 4px;
+}
+
+#dr-preview-root .dr-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-left: auto;
+}
+
+#dr-preview-root select.dr-select {
+  background: #1e1e28;
+  color: #c0c0d0;
+  border: 1px solid #444455;
+  border-radius: 4px;
+  font-size: 11px;
+  padding: 2px 4px;
+  max-width: 140px;
+}
+
+#dr-preview-root button.dr-btn {
+  background: #2a2a38;
+  color: #c0c0d0;
+  border: 1px solid #444455;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+#dr-preview-root button.dr-btn:hover {
+  background: #3a3a48;
+}
+
+#dr-preview-root .dr-canvas-wrap {
+  overflow-x: auto;
+  background: #0a0a10;
+  border-radius: 4px;
+  margin: 4px 0;
+}
+
+#dr-preview-root .dr-preview-canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
+
+#dr-preview-root .dr-footer {
+  font-size: 11px;
+  color: #666680;
+  margin-top: 4px;
+  line-height: 1.4;
+}
+
+#dr-preview-root .dr-key {
+  font-family: "SF Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  color: #8888aa;
+  word-break: break-all;
+}
+
+#dr-preview-root .dr-metrics {
+  color: #666680;
+}
+
+#dr-preview-root .dr-enref {
+  font-family: "SF Mono", "Cascadia Code", Consolas, monospace;
+  font-size: 10px;
+  color: #555570;
+  margin-top: 2px;
+  word-break: break-all;
+  white-space: pre-wrap;
+}

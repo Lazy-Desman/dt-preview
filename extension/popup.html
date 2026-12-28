@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>DELTARUNE Preview — Настройки</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="popup-wrap">
+      <h1>DELTARUNE Preview</h1>
+      <p class="sub">Настройки предпросмотра в редакторе</p>
+
+      <section>
+        <label class="section-label">Режим шрифта</label>
+        <div class="radio-row">
+          <label><input type="radio" name="fontMode" value="bitmap" /> Игровые шрифты DELTARUNE (по умолчанию)</label>
+        </div>
+        <div class="radio-row">
+          <label><input type="radio" name="fontMode" value="operator" /> 8-bit Operator Plus (встроенный)</label>
+        </div>
+        <div class="radio-row">
+          <label><input type="radio" name="fontMode" value="custom" /> Свой шрифт (.ttf / .otf / .woff / .woff2)</label>
+        </div>
+
+        <div id="custom-font-section" class="mt-8 hidden">
+          <label class="section-label">Загрузить шрифт</label>
+          <input type="file" id="font-file" accept=".ttf,.otf,.woff,.woff2" />
+          <div id="font-status" class="font-status"></div>
+          <button id="remove-font-btn" class="btn-danger">Удалить шрифт</button>
+        </div>
+      </section>
+
+      <section>
+        <label class="section-label">Режим переноса</label>
+        <select id="wrap-mode">
+          <option value="px">По пикселям (px)</option>
+          <option value="chars">По символам (chars)</option>
+        </select>
+      </section>
+
+      <section>
+        <label class="section-label">Межбуквенный интервал</label>
+        <input type="number" id="letter-spacing" min="-4" max="8" step="1" value="0" />
+      </section>
+
+      <section class="checkbox-row">
+        <label>
+          <input type="checkbox" id="show-en-ref" />
+          Показывать оригинал EN с кодами под превью
+        </label>
+      </section>
+
+      <section>
+        <label class="section-label">Мини-превью</label>
+        <canvas id="mini-preview" width="300" height="108"></canvas>
+      </section>
+    </div>
+    <script src="src/engine.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

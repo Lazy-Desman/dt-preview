@@ -1,0 +1,131 @@
+/* Popup — dark clean DELTARUNE style */
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  width: 340px;
+  background: #121218;
+  color: #e0e0e0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  padding: 12px;
+}
+
+.popup-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+h1 {
+  font-size: 15px;
+  color: #c0c0ff;
+  letter-spacing: 0.5px;
+}
+
+.sub {
+  font-size: 11px;
+  color: #666680;
+  margin-bottom: 4px;
+}
+
+section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 0;
+  border-top: 1px solid #222233;
+}
+
+.section-label {
+  font-size: 11px;
+  color: #8888aa;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.radio-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  color: #c0c0d0;
+}
+
+.radio-row input[type="radio"] {
+  accent-color: #6c5ce0;
+}
+
+select,
+input[type="number"],
+input[type="text"] {
+  background: #1e1e28;
+  color: #c0c0d0;
+  border: 1px solid #444455;
+  border-radius: 4px;
+  padding: 5px 8px;
+  font-size: 12px;
+  width: 100%;
+}
+
+input[type="number"] {
+  width: 80px;
+}
+
+.checkbox-row label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.checkbox-row input[type="checkbox"] {
+  accent-color: #6c5ce0;
+}
+
+.mt-8 {
+  margin-top: 8px;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.font-status {
+  font-size: 11px;
+  color: #8888aa;
+  margin: 4px 0;
+  word-break: break-all;
+}
+
+.btn-danger {
+  background: #3a1a1a;
+  color: #f87171;
+  border: 1px solid #662222;
+  border-radius: 4px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  align-self: flex-start;
+}
+
+.btn-danger:hover {
+  background: #552222;
+}
+
+#mini-preview {
+  background: #0a0a10;
+  border: 1px solid #333344;
+  border-radius: 4px;
+  display: block;
+  width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+}
