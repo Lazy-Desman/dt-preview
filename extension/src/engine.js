@@ -45,6 +45,18 @@
       wrap: true,
       scale: 1,
     },
+    shop: {
+      name: "Магазин · диалог",
+      font: "fnt_mainbig",
+      chars: 37,
+      faceChars: 0,
+      faceX: 0,
+      hspace: 16,
+      vspace: 36,
+      lines: 4,
+      wrap: true,
+      scale: 1,
+    },
     balloon: {
       name: "Облачко · ручные переносы",
       font: "fnt_dotumche",
@@ -132,8 +144,10 @@
     ) {
       return "ui";
     }
-    // 2. Dialogue lines starting with "*" → dw/lw/battle
+    // 2. Dialogue lines starting with "*" → shop/battle/lw/dw
     if (t.startsWith("*")) {
+      const shop = /^obj_shop/i.test(obj);
+      if (shop) return "shop";
       return battle ? "battle" : light ? "lw" : "dw";
     }
     // 3. Balloon: ref ends with "/" or "/%" or "%"
@@ -144,7 +158,8 @@
     return "ui";
   }
 
-  function guessFace(text, enText) {
+  function guessFace(text, enText, ctxDef) {
+    if (ctxDef && ctxDef.faceX === 0) return false;
     const rx = /\\E[0-9A-Za-z]|\\F[^0]/;
     return rx.test(text || "") || (enText ? rx.test(enText) : false);
   }
@@ -235,11 +250,11 @@
   /* ── Measurement ───────────────────────────────────────────── */
 
   function measureAdv(ch, ctx, font, settings, measureCtx) {
-    if (ch === "\t") return ctx.hspace;
+    if (ch === "\t" || ch === " " || ch === "*") return ctx.hspace;
     if (settings.fontMode === "bitmap" && font) {
       const g = font.glyphs.get(ch.charCodeAt(0));
       if (g) return g.shift + (settings.letterSpacing || 0);
-      return Math.round(font.size / 2);
+      return ctx.hspace;
     }
     if (measureCtx && (settings.fontMode === "operator" || settings.fontMode === "custom")) {
       if (measureCtx.fontFamily) {
@@ -270,20 +285,22 @@
     while (i < text.length) {
       const ch = text[i];
 
-      // Control code \XX (backslash + up to 2 chars)
+      // Control code \XX (backslash + 2 chars in GML, 3 chars total)
       if (ch === "\\" && i + 1 < text.length) {
         flush();
         const codeType = text[i + 1];
+        const codeLen = i + 2 < text.length ? 3 : 2;
+        const code = text.slice(i, i + codeLen);
 
-        // \* — button icon placeholder (2 chars)
+        // \*X — button icon placeholder (3 chars total in GML)
         if (codeType === "*") {
-          runs.push({ text: "", col, kind: "buttonicon" });
-          i += 2;
+          runs.push({ text: "", col, kind: "buttonicon", code });
+          i += codeLen;
           continue;
         }
 
-        // 3-char codes: \cX, \EX, \FX, \mX, \VX
-        if (i + 2 < text.length) {
+        // 3-char codes: \cX, \EX, \FX, \mX, \VX, \TX, \MX, \sX, \fX, \CX, \SX, \IX, \OX
+        if (codeLen === 3) {
           const param = text[i + 2];
 
           if (codeType === "c") {
@@ -292,34 +309,40 @@
             } else if (COLORS[param]) {
               col = COLORS[param];
             }
-            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
-            i += 3;
-            continue;
-          }
-
-          if (codeType === "E" || codeType === "F") {
-            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+            runs.push({ text: "", col, kind: "ctrl", code });
             i += 3;
             continue;
           }
 
           if (codeType === "m") {
-            if (param === "4") drawAster = false;
-            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+            drawAster = false;
+            runs.push({ text: "", col, kind: "ctrl", code, drawAster: false });
             i += 3;
             continue;
           }
 
-          if (codeType === "V") {
-            runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 3) });
+          if (
+            codeType === "E" ||
+            codeType === "F" ||
+            codeType === "V" ||
+            codeType === "T" ||
+            codeType === "M" ||
+            codeType === "s" ||
+            codeType === "f" ||
+            codeType === "C" ||
+            codeType === "S" ||
+            codeType === "I" ||
+            codeType === "O"
+          ) {
+            runs.push({ text: "", col, kind: "ctrl", code });
             i += 3;
             continue;
           }
         }
 
-        // Unknown 2-char code — skip backslash + 1
-        runs.push({ text: "", col, kind: "ctrl", code: text.slice(i, i + 2) });
-        i += 2;
+        // Unknown \XY code — consume 3 chars if available (never leak 3rd char)
+        runs.push({ text: "", col, kind: "ctrl", code });
+        i += codeLen;
         continue;
       }
 
@@ -339,8 +362,8 @@
         continue;
       }
 
-      // End markers / and %
-      if (ch === "/" || ch === "%") {
+      // End markers / and % (stop layout when !ctx.hashNewline)
+      if ((ch === "/" || ch === "%") && !ctx.hashNewline) {
         flush();
         runs.push({ text: "", col, kind: "end" });
         i += 1;
@@ -385,14 +408,15 @@
   /* ── Layout (word-level wrapping, || indent, x0) ──────────── */
 
   function layoutText(runs, ctx, face, settings, font, measureCtx) {
-    const x0 = face && ctx.wrap ? ctx.faceX : 0;
+    const hasFace = !!(face && ctx.faceX > 0);
+    const x0 = hasFace && ctx.wrap ? ctx.faceX : 0;
     const limitPx = ctx.wrap
-      ? face
+      ? hasFace
         ? ctx.faceX + ctx.faceChars * ctx.hspace
         : ctx.chars * ctx.hspace
       : Infinity;
     const innerLimitPx = ctx.wrap
-      ? face
+      ? hasFace
         ? ctx.faceChars * ctx.hspace
         : ctx.chars * ctx.hspace
       : 0;
@@ -401,14 +425,16 @@
     let curLine = { glyphs: [], right: x0, indent: 0 };
     let wx = x0;
     let aster = false;
+    let drawAster = true;
+    let prevCh = "";
     let rem = -1; // last space glyph index in current line
     let starIndent = 0;
 
     const pipeWidth = () => {
-      if (settings.pipeMode === "aster" || settings.fontMode !== "bitmap") {
-        return (measureAdv("*", ctx, font, settings, measureCtx) + measureAdv(" ", ctx, font, settings, measureCtx)) / 2;
+      if (settings.fontMode === "bitmap" || settings.pipeMode === "hspace") {
+        return ctx.hspace;
       }
-      return ctx.hspace;
+      return (measureAdv("*", ctx, font, settings, measureCtx) + measureAdv(" ", ctx, font, settings, measureCtx)) / 2;
     };
 
     const applyStarIndent = () => {
@@ -425,6 +451,7 @@
       }
       curLine = { glyphs: [], right: x0, indent: 0 };
       wx = x0;
+      prevCh = "";
       rem = -1;
     };
 
@@ -445,6 +472,7 @@
           wx += g.w;
           curLine.glyphs.push(g);
           curLine.right = Math.max(curLine.right, g.x + g.w);
+          prevCh = g.ch;
         }
         rem = -1;
       } else {
@@ -465,6 +493,12 @@
         const pw = pipeWidth();
         wx += pw;
         curLine.right = Math.max(curLine.right, wx);
+        prevCh = "";
+        continue;
+      }
+
+      if (run.kind === "ctrl" && run.drawAster === false) {
+        drawAster = false;
         continue;
       }
 
@@ -474,16 +508,25 @@
         const ch = run.text[ci];
         const adv = measureAdv(ch, ctx, font, settings, measureCtx);
 
+        let displayCh = ch;
         if (ch === "*" && !aster) {
           aster = true;
           starIndent = 2 * pipeWidth();
+          if (!drawAster) displayCh = " ";
+        }
+
+        // Special "?." kerning in proportional mode (obj_writer_Draw_0.gml:1093-1102)
+        let kern = 0;
+        if (settings.wrapMode !== "chars" && prevCh === "?" && ch === ".") {
+          if (ctx.font === "fnt_mainbig") kern = -4;
+          else if (ctx.font === "fnt_main") kern = -2;
         }
 
         // Auto-wrap
         const over =
           settings.wrapMode === "chars"
-            ? curLine.glyphs.length >= (face ? ctx.faceChars : ctx.chars)
-            : wx + adv > limitPx + 0.01;
+            ? curLine.glyphs.length >= (hasFace ? ctx.faceChars : ctx.chars)
+            : wx + kern + adv > limitPx + 0.01;
         if (ctx.wrap && over) {
           if (ch === " ") {
             // Space itself crossed the line limit: wrap and consume the space
@@ -492,21 +535,28 @@
             continue;
           }
           wrapCurrentLine();
+          // After wrap, previous char on the new line may have changed
+          kern = 0;
+          if (settings.wrapMode !== "chars" && prevCh === "?" && ch === ".") {
+            if (ctx.font === "fnt_mainbig") kern = -4;
+            else if (ctx.font === "fnt_main") kern = -2;
+          }
         }
 
         if (ch === " ") rem = curLine.glyphs.length;
 
-        const gx = wx;
+        const gx = wx + kern;
         const gw = adv;
         curLine.glyphs.push({
-          ch: ch,
+          ch: displayCh,
           x: gx,
           w: gw,
           col: run.col,
           line: lines.length,
         });
-        wx += adv;
+        wx = gx + adv;
         curLine.right = Math.max(curLine.right, gx + gw);
+        prevCh = displayCh;
       }
     }
 

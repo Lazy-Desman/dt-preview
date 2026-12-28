@@ -297,7 +297,7 @@
       return res;
     }
 
-    const face = ctxDef.faceChars ? engine.guessFace(text, enText) : false;
+    const face = ctxDef.faceX > 0 ? engine.guessFace(text, enText, ctxDef) : false;
     const expanded = engine.expandSubs(key, text, subsData);
     const bitmapFont =
       settings.fontMode === "bitmap" && bitmapFonts
@@ -407,12 +407,11 @@
     root.className = "dr-card";
 
     const ctxGuess = engine.guessCtx(key, text, enText);
-    const faceGuess = engine.guessFace(text, enText);
-
     const ctx = ctxOverride !== "auto" ? ctxOverride : ctxGuess;
-    const face = faceOverride !== "auto" ? faceOverride === "portrait" : faceGuess;
-
     const ctxDef = engine.DEFAULT_CTX[ctx] || engine.DEFAULT_CTX.dw;
+
+    const faceGuess = ctxDef.faceX > 0 ? engine.guessFace(text, enText, ctxDef) : false;
+    const face = faceOverride !== "auto" ? (faceOverride === "portrait" && ctxDef.faceX > 0) : faceGuess;
 
     const expanded = engine.expandSubs(key, text, subsData);
 
@@ -453,7 +452,7 @@
 
     const ctxSelect = document.createElement("select");
     ctxSelect.className = "dr-select";
-    const ctxOpts = ["auto", "dw", "lw", "battle", "balloon", "ui"];
+    const ctxOpts = ["auto", "dw", "lw", "battle", "shop", "balloon", "ui"];
     for (const o of ctxOpts) {
       const opt = document.createElement("option");
       opt.value = o;

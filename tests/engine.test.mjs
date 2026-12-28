@@ -115,6 +115,29 @@ describe("DRPreviewEngine", () => {
       const ctx = engine.guessCtx(key, "Some menu text", en);
       assert.equal(ctx, "ui");
     });
+
+    it("obj_shop1_slash_Draw_0_gml_483_0 → shop, face=false, no overflow (EN & RU)", () => {
+      const key = "obj_shop1_slash_Draw_0_gml_483_0";
+      const en = enData[key];
+      const ruPath = "/tmp/swarm-refs/DeltaruneRus/lang/chapter5/strings.json";
+      const ru = fs.existsSync(ruPath)
+        ? JSON.parse(fs.readFileSync(ruPath, "utf8"))[key]
+        : "\\E2* Идеально^1. Нам нужен лишь ещё один..^1. да^1, следующий противник станет для тебя последним^1. Уверен, ты с лёгкостью одолеешь его!/";
+      const bmFont = makeBitmapFont(fontsData, "fnt_mainbig");
+      const mc = makeMeasureCtx();
+
+      for (const [label, text] of [["EN", en], ["RU", ru]]) {
+        const ctxKey = engine.guessCtx(key, text, en);
+        assert.equal(ctxKey, "shop", `${label}: guessCtx should be shop`);
+        const ctxDef = engine.DEFAULT_CTX[ctxKey];
+        const face = engine.guessFace(text, en, ctxDef);
+        assert.equal(face, false, `${label}: shop face should be false even with \\E2`);
+        const runs = engine.formatText(text, ctxDef, face, engine.DEFAULT_SETTINGS, bmFont, mc);
+        const lay = engine.layoutText(runs, ctxDef, face, engine.DEFAULT_SETTINGS, bmFont, mc);
+        assert.equal(lay.overflowY, false, `${label}: overflowY should be false (lines=${lay.lineCount})`);
+        assert.equal(lay.overflowX, false, `${label}: overflowX should be false`);
+      }
+    });
   });
 
   describe("expandSubs", () => {
@@ -200,7 +223,65 @@ describe("DRPreviewEngine", () => {
         }
       }
       const line1Text = lay.lines[1].glyphs.map((g) => g.ch).join("");
-      assert.ok(line1Text.startsWith("glass"), `line 1 should start with 'glass', got '${line1Text}'`);
+      // Spaces and "*" advance by ctx.hspace (16px on fnt_mainbig) per DeltranslatePatch obj_writer,
+      // so line 0 wraps cleanly before "tall" instead of "glass".
+      assert.ok(line1Text.startsWith("tall"), `line 1 should start with 'tall', got '${line1Text}'`);
+    });
+
+    it("3-char control codes: \\*Z, \\T1, \\M0, \\s0, \\O1 parsed without leaked chars", () => {
+      const text = "* \\*Z\\T1\\M0\\s0\\O1\\X9OK";
+      const runs = engine.formatText(text, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const renderedText = runs.filter((r) => r.kind === "text").map((r) => r.text).join("");
+      assert.equal(renderedText, "* OK", "no 3rd char should leak from any 3-char \\XY code");
+      const btnRun = runs.find((r) => r.kind === "buttonicon");
+      assert.ok(btnRun, "buttonicon run emitted for \\*Z");
+      assert.equal(btnRun.code, "\\*Z", "\\*Z consumes 3 chars");
+      const ctrlCodes = runs.filter((r) => r.kind === "ctrl").map((r) => r.code);
+      assert.deepEqual(ctrlCodes, ["\\T1", "\\M0", "\\s0", "\\O1", "\\X9"]);
+    });
+
+    it("?. kerning applies -4px on fnt_mainbig and -2px on fnt_main in proportional mode only", () => {
+      const bigFont = makeBitmapFont(fontsData, "fnt_mainbig");
+      const bigRuns = engine.formatText("?.", engine.DEFAULT_CTX.dw, false, engine.DEFAULT_SETTINGS, bigFont, mc);
+      const bigLay = engine.layoutText(bigRuns, engine.DEFAULT_CTX.dw, false, engine.DEFAULT_SETTINGS, bigFont, mc);
+      const [bq, bd] = bigLay.lines[0].glyphs;
+      assert.equal(bd.x, bq.x + bq.w - 4, "fnt_mainbig ?. should kern by -4px");
+
+      const bigCharsLay = engine.layoutText(
+        bigRuns,
+        engine.DEFAULT_CTX.dw,
+        false,
+        { ...engine.DEFAULT_SETTINGS, wrapMode: "chars" },
+        bigFont,
+        mc
+      );
+      const [cbq, cbd] = bigCharsLay.lines[0].glyphs;
+      assert.equal(cbd.x, cbq.x + cbq.w, "fnt_mainbig ?. should NOT kern in chars mode");
+
+      const mainFont = makeBitmapFont(fontsData, "fnt_main");
+      const mainRuns = engine.formatText("?.", engine.DEFAULT_CTX.lw, false, engine.DEFAULT_SETTINGS, mainFont, mc);
+      const mainLay = engine.layoutText(mainRuns, engine.DEFAULT_CTX.lw, false, engine.DEFAULT_SETTINGS, mainFont, mc);
+      const [mq, md] = mainLay.lines[0].glyphs;
+      assert.equal(md.x, mq.x + mq.w - 2, "fnt_main ?. should kern by -2px");
+    });
+
+    it("\\m4 hides leading * by replacing it with a space in layout", () => {
+      const text = "\\m4* Hidden";
+      const runs = engine.formatText(text, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const lay = engine.layoutText(runs, ctxDef, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(lay.lines[0].glyphs[0].ch, " ", "leading * replaced with space");
+      assert.equal(lay.lines[0].glyphs[0].w, ctxDef.hspace, "replaced space keeps hspace advance");
+    });
+
+    it("/ and % end markers stop layout when !ctx.hashNewline, kept in ui", () => {
+      const text = "Hello/%ignored";
+      const dwRuns = engine.formatText(text, engine.DEFAULT_CTX.dw, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const dwLay = engine.layoutText(dwRuns, engine.DEFAULT_CTX.dw, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(dwLay.lines[0].glyphs.map((g) => g.ch).join(""), "Hello");
+
+      const uiRuns = engine.formatText("50% ok/yes", engine.DEFAULT_CTX.ui, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      const uiLay = engine.layoutText(uiRuns, engine.DEFAULT_CTX.ui, false, engine.DEFAULT_SETTINGS, bmFont, mc);
+      assert.equal(uiLay.lines[0].glyphs.map((g) => g.ch).join(""), "50% ok/yes");
     });
 
     it("|| indent applied under *  with real newline and no leading spaces on wrapped lines", () => {
@@ -245,9 +326,13 @@ describe("DRPreviewEngine", () => {
       await fonts.ready;
     });
 
-    it("measureAdv returns hspace for tab", () => {
-      const adv = engine.measureAdv("\t", engine.DEFAULT_CTX.dw, null, engine.DEFAULT_SETTINGS, null);
-      assert.equal(adv, engine.DEFAULT_CTX.dw.hspace);
+    it("measureAdv returns hspace for tab, space, asterisk, and missing bitmap glyph", () => {
+      const bmFont = makeBitmapFont(fontsData, "fnt_mainbig");
+      const ctx = engine.DEFAULT_CTX.dw;
+      assert.equal(engine.measureAdv("\t", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
+      assert.equal(engine.measureAdv(" ", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
+      assert.equal(engine.measureAdv("*", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
+      assert.equal(engine.measureAdv("\u2603", ctx, bmFont, engine.DEFAULT_SETTINGS, null), ctx.hspace);
     });
   });
 
