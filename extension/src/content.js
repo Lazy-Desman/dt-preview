@@ -16,6 +16,7 @@
   let vectorFontFamily = null;
   let operatorFontLoaded = false;
   let customFontLoaded = false;
+  let activeCustomFace = null;
   let lastKey = "";
   let ctxOverride = "auto"; // per-string, in-memory only
   let faceOverride = "auto"; // per-string, in-memory only
@@ -54,6 +55,7 @@
     const ff = new FontFace(family, buf);
     await ff.load();
     document.fonts.add(ff);
+    return ff;
   }
 
   async function ensureVectorFont() {
@@ -75,7 +77,11 @@
     if (settings.fontMode === "custom" && settings.customFontDataUrl) {
       if (!customFontLoaded) {
         try {
-          await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
+          if (activeCustomFace) {
+            document.fonts.delete(activeCustomFace);
+            activeCustomFace = null;
+          }
+          activeCustomFace = await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
           customFontLoaded = true;
         } catch (e) {
           console.warn("[DRPreview] custom font load error:", e);

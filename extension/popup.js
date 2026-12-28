@@ -13,6 +13,9 @@
   const els = {
     fontMode: document.querySelectorAll('input[name="fontMode"]'),
     customSection: document.getElementById("custom-font-section"),
+    popupUploadHint: document.getElementById("popup-upload-hint"),
+    openTabBtn: document.getElementById("open-tab-btn"),
+    tabUploadBox: document.getElementById("tab-upload-box"),
     fontFile: document.getElementById("font-file"),
     fontStatus: document.getElementById("font-status"),
     removeFont: document.getElementById("remove-font-btn"),
@@ -22,10 +25,15 @@
     miniPreview: document.getElementById("mini-preview"),
   };
 
+  const isTabMode =
+    new URLSearchParams(location.search).get("tab") === "1" ||
+    window.innerWidth > 420;
+
   let settings = { ...engine.DEFAULT_SETTINGS };
   let fontsData = null;
   let bitmapFonts = null;
   let operatorFontLoaded = false;
+  let activeCustomFace = null;
 
   /* ── Load ──────────────────────────────────────────────────── */
 
@@ -43,6 +51,10 @@
       r.checked = r.value === settings.fontMode;
     });
     els.customSection.classList.toggle("hidden", settings.fontMode !== "custom");
+    if (els.popupUploadHint && els.tabUploadBox) {
+      els.popupUploadHint.classList.toggle("hidden", isTabMode);
+      els.tabUploadBox.classList.toggle("hidden", !isTabMode);
+    }
     if (settings.customFontName) {
       els.fontStatus.textContent = `Загружен: ${settings.customFontName}`;
     } else {
@@ -70,6 +82,7 @@
     const ff = new FontFace(family, buf);
     await ff.load();
     document.fonts.add(ff);
+    return ff;
   }
 
   async function ensureVectorFont() {
@@ -89,7 +102,11 @@
     }
     if (settings.fontMode === "custom" && settings.customFontDataUrl) {
       try {
-        await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
+        if (activeCustomFace) {
+          document.fonts.delete(activeCustomFace);
+          activeCustomFace = null;
+        }
+        activeCustomFace = await loadFontFaceFromUrl("DRCustomFont", settings.customFontDataUrl);
       } catch (e) {
         console.warn("[DRPreview] custom font load error:", e);
       }
@@ -159,6 +176,18 @@
       drawMiniPreview();
     });
   });
+
+  if (els.openTabBtn) {
+    els.openTabBtn.addEventListener("click", () => {
+      const url = ext.runtime.getURL("popup.html?tab=1");
+      if (ext.tabs && ext.tabs.create) {
+        ext.tabs.create({ url });
+      } else {
+        window.open(url, "_blank");
+      }
+      window.close();
+    });
+  }
 
   els.fontFile.addEventListener("change", async (e) => {
     const file = e.target.files[0];
