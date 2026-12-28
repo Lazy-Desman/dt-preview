@@ -27,6 +27,8 @@
   let debounceTimer = null;
   let mo = null;
   let boundTextarea = null; // track the textarea node we've bound
+  const measureCtxCache = new Map();
+  const checkCache = new Map();
 
   /* ── Data loading ──────────────────────────────────────────── */
 
@@ -187,7 +189,7 @@
     return result;
   }
 
-  function syncVariantButtons(panelCol) {
+  function syncVariantButtons(panelCol, key) {
     const variants = findVariantCards(panelCol);
     variants.forEach((v, idx) => {
       // Find the bottom controls row (last direct child div of card)
@@ -225,6 +227,11 @@
           }
         }
       };
+
+      if (key) {
+        const res = checkOverflowForText(key, v.text);
+        syncOverflowBadge(actionRow, res);
+      }
     });
     return variants;
   }
@@ -246,23 +253,113 @@
       settings.fontMode === "operator" ||
       (settings.fontMode === "custom" && vectorFontFamily)
     ) {
+      const vp = Math.round(ctxDef.vspace * 0.72);
+      const cacheKey = `${vectorFontFamily}:${vp}`;
+      if (measureCtxCache.has(cacheKey)) return measureCtxCache.get(cacheKey);
       const offscreen = document.createElement("canvas");
       const mctx = offscreen.getContext("2d");
       if (mctx) {
-        const vp = Math.round(ctxDef.vspace * 0.72);
         mctx.font = `${vp}px "${vectorFontFamily}", monospace`;
-        return {
+        const wrapped = {
           fontFamily: vectorFontFamily,
           measureText: (ch) => mctx.measureText(ch),
         };
+        measureCtxCache.set(cacheKey, wrapped);
+        return wrapped;
       }
     }
     return null;
   }
 
+  function getSettingsCacheKey() {
+    return [
+      settings.fontMode,
+      vectorFontFamily || "",
+      settings.customFontName || "",
+      settings.wrapMode,
+      settings.pipeMode,
+      settings.letterSpacing,
+    ].join("|");
+  }
+
+  function checkOverflowForText(key, text) {
+    const sk = getSettingsCacheKey();
+    const ckey = `${sk}\0${key}\0${text}`;
+    if (checkCache.has(ckey)) return checkCache.get(ckey);
+
+    const enText = enData[key] || "";
+    const ctxKey = engine.guessCtx(key, text, enText);
+    const ctxDef = engine.DEFAULT_CTX[ctxKey] || engine.DEFAULT_CTX.dw;
+    if (!ctxDef.wrap) {
+      const res = { overflow: false, reason: "" };
+      checkCache.set(ckey, res);
+      return res;
+    }
+
+    const face = ctxDef.faceChars ? engine.guessFace(text, enText) : false;
+    const expanded = engine.expandSubs(key, text, subsData);
+    const bitmapFont =
+      settings.fontMode === "bitmap" && bitmapFonts
+        ? bitmapFonts[ctxDef.font] || bitmapFonts.fnt_main
+        : null;
+    const measureCtx = buildMeasureCtx(ctxDef);
+
+    const runs = engine.formatText(expanded, ctxDef, face, settings, bitmapFont, measureCtx);
+    const lay = engine.layoutText(runs, ctxDef, face, settings, bitmapFont, measureCtx);
+
+    const overflow = !!(lay.overflowX || lay.overflowY);
+    const reasons = [];
+    if (lay.overflowY) reasons.push(`строк: ${lay.lines.length}/${ctxDef.lines}`);
+    if (lay.overflowX) reasons.push("выходит за ширину");
+    const res = { overflow, reason: reasons.join(", ") };
+    if (checkCache.size > 2000) checkCache.clear();
+    checkCache.set(ckey, res);
+    return res;
+  }
+
+  function syncOverflowBadge(container, checkRes) {
+    let badge = container.querySelector("[data-dr-overflow-badge]");
+    if (checkRes && checkRes.overflow) {
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.setAttribute("data-dr-overflow-badge", "1");
+        badge.className = "dr-row-overflow-badge";
+        container.appendChild(badge);
+      }
+      badge.textContent = "⚠ Вылезает";
+      badge.title = checkRes.reason ? `Вылезает (${checkRes.reason})` : "Текст вылезает за пределы окна";
+    } else if (badge) {
+      badge.remove();
+    }
+  }
+
+  function checkAllRowsOnPage() {
+    if (!enData || !fontsData) return;
+    const rows = document.querySelectorAll('div[id^="str"]');
+    for (const row of rows) {
+      const keyEl = row.querySelector('div[style*="font-style: italic"]:not(.cutoff)');
+      const rowKey = keyEl && keyEl.textContent ? keyEl.textContent.trim() : "";
+      if (!rowKey) continue;
+
+      const cols = row.querySelectorAll(":scope > .col");
+      const transCol = cols[cols.length - 1];
+      if (!transCol) continue;
+
+      const items = transCol.querySelectorAll(".border-top");
+      for (const item of items) {
+        const textEl = item.querySelector(".text-left.text-break");
+        if (!textEl || !textEl.textContent) continue;
+        const hstack = item.querySelector(".hstack");
+        if (!hstack) continue;
+        const res = checkOverflowForText(rowKey, textEl.textContent);
+        syncOverflowBadge(hstack, res);
+      }
+    }
+  }
+
   /* ── Widget rendering (in-place update) ────────────────────── */
 
-  function buildWidget(key, text, enText, sourceLabel, hasTranslation) {
+  function buildWidget(key, text, enText, sourceLabel) {
     const root = document.createElement("div");
     root.id = "dr-preview-root";
     root.className = "dr-card";
@@ -300,11 +397,6 @@
     badge.textContent = badgeOk ? "✓ Влезает" : "⚠ Вылезает";
     title.appendChild(badge);
 
-    const typeLabel = document.createElement("span");
-    typeLabel.className = "dr-type-label";
-    typeLabel.textContent = ctxDef.name || ctx;
-    title.appendChild(typeLabel);
-
     if (sourceLabel) {
       const srcPill = document.createElement("span");
       srcPill.className = "dr-source-pill";
@@ -316,32 +408,6 @@
     // Controls
     const controls = document.createElement("div");
     controls.className = "dr-controls";
-
-    if (previewMode !== "editor") {
-      const toEditorBtn = document.createElement("button");
-      toEditorBtn.type = "button";
-      toEditorBtn.className = "dr-btn dr-btn-text";
-      toEditorBtn.textContent = "Поле ввода";
-      toEditorBtn.title = "Переключиться на текст из поля ввода";
-      toEditorBtn.addEventListener("click", () => {
-        previewMode = "editor";
-        selectedVariantIndex = -1;
-        render();
-      });
-      controls.appendChild(toEditorBtn);
-    } else if (hasTranslation) {
-      const toTransBtn = document.createElement("button");
-      toTransBtn.type = "button";
-      toTransBtn.className = "dr-btn dr-btn-text";
-      toTransBtn.textContent = "Перевод строки";
-      toTransBtn.title = "Показать текущий перевод строки";
-      toTransBtn.addEventListener("click", () => {
-        previewMode = "translation";
-        selectedVariantIndex = -1;
-        render();
-      });
-      controls.appendChild(toTransBtn);
-    }
 
     const ctxSelect = document.createElement("select");
     ctxSelect.className = "dr-select";
@@ -438,6 +504,9 @@
 
   async function render() {
     if (!fontsData || !enData) return;
+    await ensureVectorFont();
+    checkAllRowsOnPage();
+
     const panel = findEditorPanel();
     if (!panel) return;
     attachListeners();
@@ -459,9 +528,7 @@
     }
     lastKey = key;
 
-    await ensureVectorFont();
-
-    const variants = syncVariantButtons(col);
+    const variants = syncVariantButtons(col, key);
     const activeTrans = getActiveRowTranslation() || (variants.length > 0 ? variants[0] : null);
     const enText = enData[key] || "";
 
@@ -480,7 +547,7 @@
 
     removeExisting();
 
-    const widget = buildWidget(key, text, enText, sourceLabel, !!(activeTrans && activeTrans.text));
+    const widget = buildWidget(key, text, enText, sourceLabel);
     const insertBefore = findInsertionPoint(addBtn, col) || addBtn.parentElement;
     if (insertBefore && insertBefore.parentNode) {
       insertBefore.parentNode.insertBefore(widget, insertBefore);
@@ -542,6 +609,7 @@
               n.nodeType === 1 &&
               (n.id === "dr-preview-root" ||
                 n.hasAttribute?.("data-dr-preview-btn") ||
+                n.hasAttribute?.("data-dr-overflow-badge") ||
                 n.closest?.("#dr-preview-root"))
             ) {
               skip = true;
@@ -557,6 +625,7 @@
               n.nodeType === 1 &&
               (n.id === "dr-preview-root" ||
                 n.hasAttribute?.("data-dr-preview-btn") ||
+                n.hasAttribute?.("data-dr-overflow-badge") ||
                 n.closest?.("#dr-preview-root"))
             ) {
               skip = true;
@@ -591,10 +660,14 @@
     // Hot-reload custom font when URL changes
     if (changes.customFontDataUrl) {
       customFontLoaded = false;
+      measureCtxCache.clear();
+      checkCache.clear();
       ensureVectorFont().then(() => debouncedRender(100));
       return;
     }
     if (changes.fontMode || changed) {
+      measureCtxCache.clear();
+      checkCache.clear();
       ensureVectorFont().then(() => debouncedRender(100));
     }
   });

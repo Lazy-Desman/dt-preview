@@ -92,6 +92,23 @@
   color: #ffffff;
 }
 
+.dr-row-overflow-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  font-style: normal;
+  line-height: 1.4;
+  color: #ffffff;
+  background: #dc2626;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: help;
+}
+
 #dr-preview-root .dr-controls {
   display: flex;
   align-items: center;
